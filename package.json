@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "npm run build:server && tsx server/tests/serverLazyFirebaseAdmin.test.ts && tsx server/tests/vercelApiEntrypoint.test.ts && tsx src/core/tests/runAllSuites.ts"
+    "test": "npm run build:server && tsx server/tests/serverLazyFirebaseAdmin.test.ts && tsx server/tests/serverLeaseIssuerKeyPersistence.test.ts && tsx server/tests/vercelApiEntrypoint.test.ts && tsx src/core/tests/runAllSuites.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
