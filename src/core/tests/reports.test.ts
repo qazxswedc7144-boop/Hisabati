@@ -1,9 +1,12 @@
+import ExcelJS from 'exceljs';
 import { reportService } from '../services/report.service';
+import { accountExportService } from '../services/export/export.service';
 import { excelGenerator } from '../services/excelGenerator.service';
 import { pdfGenerator } from '../services/pdfGenerator.service';
 import { shareService } from '../services/share.service';
 import { transactionEngine } from '../services/transactionEngine.service';
 import { accountRepository } from '../repositories/account.repository';
+import type { FinancialSummaryReport } from '@/shared/types';
 import { transactionRepository } from '../repositories/transaction.repository';
 import { db } from '../database/db';
 import { resolveDateRange } from '../utils/dateRange';
@@ -169,6 +172,107 @@ export class ReportsTestSuite {
           }
           if (!blob.type.includes('openxmlformats-officedocument')) {
             throw new Error(`نوع MIME غير مطابق: ${blob.type}`);
+          }
+
+          const statementWorkbook = new ExcelJS.Workbook();
+          await statementWorkbook.xlsx.load(await blob.arrayBuffer());
+          const statementSheet = statementWorkbook.getWorksheet('كشف الحساب');
+          if (!statementSheet) throw new Error('ورقة كشف الحساب غير موجودة داخل ملف Excel');
+          if (statementSheet.views[0]?.rightToLeft !== true) {
+            throw new Error('ورقة كشف الحساب لا تحفظ اتجاه RTL');
+          }
+          if (statementSheet.getCell('A1').value !== 'حساباتي | Hisabati — كشف حساب مالي رسمي') {
+            throw new Error('عنوان كشف الحساب العربي لم يُحفظ بصورة صحيحة');
+          }
+          if (statementSheet.getCell('A8').value !== statement.openingBalance ||
+              typeof statementSheet.getCell('A8').value !== 'number') {
+            throw new Error('قيمة الرصيد الافتتاحي لم تُحفظ كرقم صحيح في Excel');
+          }
+          if (statementSheet.getCell('E8').value !== statement.closingBalance ||
+              typeof statementSheet.getCell('E8').value !== 'number') {
+            throw new Error('قيمة الرصيد الختامي لم تُحفظ كرقم صحيح في Excel');
+          }
+
+          const originalDownloadBlob = accountExportService.downloadBlob;
+          let accountsBlob: Blob | undefined;
+          accountExportService.downloadBlob = (exportedBlob) => {
+            accountsBlob = exportedBlob;
+          };
+          try {
+            const result = await accountExportService.exportToExcel([testAccount], {
+              currency: 'SAR',
+              filterLabel: 'الكل',
+              sortLabel: 'الأحدث حركة',
+              appName: 'حساباتي',
+            });
+            if (!result.success) throw new Error(result.error || 'فشل تصدير قائمة الحسابات');
+          } finally {
+            accountExportService.downloadBlob = originalDownloadBlob;
+          }
+
+          if (!accountsBlob) throw new Error('لم يتم إنشاء ملف قائمة الحسابات للتنزيل');
+          const accountsWorkbook = new ExcelJS.Workbook();
+          await accountsWorkbook.xlsx.load(await accountsBlob.arrayBuffer());
+          const accountsSheet = accountsWorkbook.getWorksheet('قائمة الحسابات');
+          if (!accountsSheet) throw new Error('ورقة قائمة الحسابات غير موجودة');
+          if (accountsSheet.views[0]?.rightToLeft !== true) {
+            throw new Error('ورقة قائمة الحسابات لا تحفظ اتجاه RTL');
+          }
+          if (accountsSheet.getCell('B11').value !== testAccount.name) {
+            throw new Error('اسم الحساب العربي لم يُحفظ بصورة صحيحة في ملف التصدير');
+          }
+          if (accountsSheet.getCell('F11').value !== testAccount.currentBalance ||
+              typeof accountsSheet.getCell('F11').value !== 'number') {
+            throw new Error('رصيد الحساب لم يُحفظ كقيمة رقمية صحيحة');
+          }
+
+          const receivables = await reportService.getReceivablesReport({ search: testAccountName });
+          const receivablesBlob = await excelGenerator.generateReceivablesExcel(receivables, 'ر.س');
+          const receivablesWorkbook = new ExcelJS.Workbook();
+          await receivablesWorkbook.xlsx.load(await receivablesBlob.arrayBuffer());
+          const receivablesSheet = receivablesWorkbook.getWorksheet('المستحقات لك');
+          if (!receivablesSheet || receivablesSheet.views[0]?.rightToLeft !== true ||
+              receivablesSheet.getCell('B6').value !== testAccount.name ||
+              typeof receivablesSheet.getCell('D6').value !== 'number') {
+            throw new Error('تصدير تقرير المستحقات لم يحفظ اسم الحساب والرصيد واتجاه RTL');
+          }
+
+          const payables = await reportService.getPayablesReport({ search: payableAccountName });
+          const payablesBlob = await excelGenerator.generatePayablesExcel(payables, 'ر.س');
+          const payablesWorkbook = new ExcelJS.Workbook();
+          await payablesWorkbook.xlsx.load(await payablesBlob.arrayBuffer());
+          const payablesSheet = payablesWorkbook.getWorksheet('الديون عليك');
+          if (!payablesSheet || payablesSheet.views[0]?.rightToLeft !== true ||
+              payablesSheet.getCell('B6').value !== (await accountRepository.getById(payableAccountId))?.name ||
+              typeof payablesSheet.getCell('D6').value !== 'number') {
+            throw new Error('تصدير تقرير الديون لم يحفظ اسم الحساب والرصيد واتجاه RTL');
+          }
+
+          const financialSummary = {
+            dateRange: { startDate: '2026-02-01', endDate: '2026-02-28' },
+            preset: 'custom',
+            generatedAt: new Date().toISOString(),
+            totalDebit: 250,
+            totalCredit: 100,
+            netBalance: 150,
+            totalTransactions: 2,
+            totalAccounts: 2,
+            activeAccountsCount: 2,
+            owedToMeTotal: 250,
+            owedToMeCount: 1,
+            owedByMeTotal: 100,
+            owedByMeCount: 1,
+            settledAccountsCount: 0,
+            dailyBreakdown: [{ date: '2026-02-05', transactionCount: 1, debit: 250, credit: 0, net: 250 }],
+          } as FinancialSummaryReport;
+          const summaryBlob = await excelGenerator.generateFinancialSummaryExcel(financialSummary, 'ر.س');
+          const summaryWorkbook = new ExcelJS.Workbook();
+          await summaryWorkbook.xlsx.load(await summaryBlob.arrayBuffer());
+          const summarySheet = summaryWorkbook.getWorksheet('ملخص حركة الفترة');
+          if (!summarySheet || summarySheet.views[0]?.rightToLeft !== true ||
+              summarySheet.getCell('A8').value !== 250 ||
+              summarySheet.getCell('C8').value !== 150) {
+            throw new Error('تصدير الملخص المالي لم يحفظ القيم الرقمية واتجاه RTL');
           }
         }
       );
