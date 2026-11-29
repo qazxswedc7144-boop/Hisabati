@@ -26,7 +26,13 @@ export class ServerLeaseIssuer {
       let privateKey: CryptoKey;
       let publicJwk: JsonWebKey;
 
-      if (process.env.NODE_ENV === 'production') {
+      const requiresPersistentKey =
+        process.env.NODE_ENV === 'production' ||
+        process.env.VERCEL === '1' ||
+        process.env.VERCEL_ENV === 'preview' ||
+        process.env.VERCEL_ENV === 'production';
+
+      if (requiresPersistentKey) {
         if (!configuredJwk) {
           throw new Error('SIGNING_KEY_NOT_CONFIGURED');
         }
