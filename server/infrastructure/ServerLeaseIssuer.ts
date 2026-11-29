@@ -48,13 +48,17 @@ export class ServerLeaseIssuer {
           throw new Error('SIGNING_KEY_INVALID_JWK');
         }
 
-        privateKey = await cryptoLib.subtle.importKey(
-          'jwk',
-          jwk,
-          ECDSA_ALGORITHM,
-          false,
-          ['sign']
-        );
+        try {
+          privateKey = await cryptoLib.subtle.importKey(
+            'jwk',
+            jwk,
+            ECDSA_ALGORITHM,
+            false,
+            ['sign']
+          );
+        } catch {
+          throw new Error('SIGNING_KEY_PAIR_MISMATCH');
+        }
 
         // Never expose the private scalar or any private JWK metadata.
         publicJwk = {
