@@ -33,7 +33,7 @@ async function main() {
   for (const [label, value, expected] of [
     ['missing', undefined, 'SIGNING_KEY_NOT_CONFIGURED'],
     ['malformed', '{not-json', 'SIGNING_KEY_INVALID_JSON'],
-    ['wrong-pair', JSON.stringify({ ...fixture, x: 'AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' }), 'SIGNING_KEY_PAIR_MISMATCH'],
+    ['wrong-pair', JSON.stringify({ ...fixture, x: 'zNR_rJa1PsqnnIPDqLtAavKBJV_1vsiPyIW7qGgxSHw', y: '2XecBWsJElMWtFmsbr2JZpeewbqUGYvOnExSQsFoWhQ' }), 'SIGNING_KEY_PAIR_MISMATCH'],
   ] as const) {
     const env = { ...baseEnv };
     if (value !== undefined) env[envName] = value;
