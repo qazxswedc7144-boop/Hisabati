@@ -14,7 +14,7 @@ const fixture = {
 const issuerUrl = pathToFileURL(resolve('server/infrastructure/ServerLeaseIssuer.ts')).href;
 const childBase = `import { ServerLeaseIssuer } from ${JSON.stringify(issuerUrl)};\n`;
 
-function runChild(code: string, env: NodeJS.ProcessEnv): string {
+function runChild(code: string, env: any): string {
   return execFileSync(
     process.execPath,
     ['--import', 'tsx/esm', '--input-type=module', '-e', childBase + code],
