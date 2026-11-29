@@ -99,7 +99,6 @@ export default defineConfig(() => {
             'vendor-ui': ['lucide-react'],
             'vendor-dexie': ['dexie'],
             'vendor-ai': ['@google/genai'],
-            'vendor-xlsx': ['xlsx'],
             'vendor-utils': ['zustand', 'motion'],
           },
         },
