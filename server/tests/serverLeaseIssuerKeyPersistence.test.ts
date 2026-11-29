@@ -38,16 +38,16 @@ async function main() {
     const env = { ...baseEnv };
     if (value !== undefined) env[envName] = value;
     const code = `try { await ServerLeaseIssuer.initialize(); process.exit(3); } catch (error) { if (error.message === ${JSON.stringify(expected)}) process.exit(0); console.error(error.message); process.exit(4); }`;
-    let rejected = false;
+    let completed = false;
     try {
       runChild(code, env);
-      rejected = true;
+      completed = true;
     } catch (error: any) {
       if (error?.status !== 0) {
         throw new Error(`Production ${label} key check failed unexpectedly: ${error?.stderr?.toString() || error?.message}`);
       }
     }
-    assert(!rejected, `Expected production ${label} key configuration to be rejected`);
+    assert(completed, `Expected production ${label} key configuration to be rejected`);
   }
 
   const keyEnv = { ...baseEnv, [envName]: JSON.stringify(fixture) };
