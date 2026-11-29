@@ -49,5 +49,6 @@ jobs:
             echo 'Lockfile is already current.'
           else
             git commit -m 'chore(deps): regenerate complete npm lockfile'
+            git pull --rebase origin feat/exceljs-export-migration
             git push
           fi
