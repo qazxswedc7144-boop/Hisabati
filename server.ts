@@ -7,11 +7,9 @@ import { ServerLeaseIssuer } from './server/infrastructure/ServerLeaseIssuer';
 import { FirebaseTokenVerifier, FirebaseTokenVerificationError } from './server/infrastructure/FirebaseTokenVerifier';
 import { AIResponseSchema, validateInvoiceAuditResponse } from './src/core/services/ai/aiValidation';
 import { GeminiOcrResponseSchema } from './src/core/services/ai/ocrValidation';
-import { initFirebaseAdmin } from './server/infrastructure/adminServer';
 import { privacyGateway } from './src/core/services/ai/PrivacyGateway';
 
-// Initialize Firebase Admin SDK on server start
-initFirebaseAdmin();
+// Firebase Admin is initialized lazily by protected services when credentials are needed.
 const PORT = 3000;
 
 // Sanitize untrusted text before including it in an AI prompt.
