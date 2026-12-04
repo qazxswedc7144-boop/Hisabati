@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
 import ExcelJS from 'exceljs';
 
 const browser = await chromium.launch({ headless: true });
