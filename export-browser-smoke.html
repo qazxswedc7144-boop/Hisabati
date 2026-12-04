@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hisabati Excel export browser smoke test</title>
+</head>
+<body>
+  <main>
+    <h1>اختبار تنزيل ملف Excel</h1>
+    <button id="export" type="button">تنزيل ملف Excel تجريبي</button>
+    <output id="result" aria-live="polite">جاهز</output>
+  </main>
+  <script type="module">
+    import { AccountExportService } from '/src/core/services/export/export.service.ts';
+
+    const service = new AccountExportService();
+    document.querySelector('#export').addEventListener('click', async () => {
+      const account = {
+        id: 'browser-export-smoke',
+        name: 'حساب اختبار عربي',
+        phone: '777123456',
+        category: 'customer',
+        currentBalance: 125.5,
+        totalDebit: 200,
+        totalCredit: 74.5,
+        transactionCount: 3,
+        lastTransactionDate: undefined,
+        note: 'اختبار تنزيل وفتح ملف XLSX',
+      };
+
+      try {
+        const result = await service.exportToExcel([account], {
+          currency: 'SAR',
+          filterLabel: 'الكل',
+          sortLabel: 'الأحدث حركة',
+          appName: 'حساباتي',
+        });
+        window.__exportResult = result;
+        document.querySelector('#result').textContent = JSON.stringify(result);
+      } catch (error) {
+        window.__exportResult = { success: false, error: String(error) };
+        document.querySelector('#result').textContent = String(error);
+      }
+    });
+  </script>
+</body>
+</html>

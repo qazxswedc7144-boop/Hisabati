@@ -8,13 +8,13 @@ on:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
       - name: Install
         run: npm ci
@@ -24,3 +24,34 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      - name: Install browser test runner
+        run: |
+          npm install --prefix /tmp/hisabati-browser-tools --no-save playwright@1.56.1
+          /tmp/hisabati-browser-tools/node_modules/.bin/playwright install --with-deps chromium
+      - name: Browser export smoke test
+        run: |
+          set -euo pipefail
+          npx vite --host 127.0.0.1 --port 4173 > /tmp/hisabati-vite.log 2>&1 &
+          VITE_PID=$!
+          trap 'kill "$VITE_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/export-browser-smoke.html >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          PLAYWRIGHT_MODULE=/tmp/hisabati-browser-tools/node_modules/playwright/index.mjs node scripts/export-browser-smoke.mjs
+
+  security-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Install
+        run: npm ci
+      - name: Security audit
+        run: npm audit --audit-level=low
