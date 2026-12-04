@@ -8,7 +8,7 @@ on:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -26,8 +26,8 @@ jobs:
         run: npm run build
       - name: Install browser test runner
         run: |
-          npm install --no-save --package-lock=false playwright@1.56.1
-          npx playwright install --with-deps chromium
+          npm install --prefix /tmp/hisabati-browser-tools --no-save playwright@1.56.1
+          /tmp/hisabati-browser-tools/node_modules/.bin/playwright install --with-deps chromium
       - name: Browser export smoke test
         run: |
           set -euo pipefail
@@ -40,10 +40,10 @@ jobs:
             fi
             sleep 1
           done
-          node scripts/export-browser-smoke.mjs
+          PLAYWRIGHT_MODULE=/tmp/hisabati-browser-tools/node_modules/playwright/index.mjs node scripts/export-browser-smoke.mjs
 
   security-audit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
