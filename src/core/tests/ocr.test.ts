@@ -369,7 +369,7 @@ export class OCRTestSuite {
             currency: { value: 'YER', confidence: 0.9 },
             subtotal: { value: 100, confidence: 0.9 },
             tax: { value: 10, confidence: 0.9 },
-            totalAmount: 'not-a-number',
+            totalAmount: { value: 'not-a-number', confidence: 0.9 },
             lineItems: [],
             rawText: 'sample text',
             overallConfidence: 0.9,
@@ -395,7 +395,7 @@ export class OCRTestSuite {
             currency: { value: 'YER', confidence: 0.9 },
             subtotal: { value: 100, confidence: 0.9 },
             tax: { value: 10, confidence: 0.9 },
-            totalAmount: 110,
+            totalAmount: { value: 110, confidence: 0.9 },
             lineItems: [],
             rawText: 'sample text',
             overallConfidence: 0.9,
@@ -430,6 +430,37 @@ export class OCRTestSuite {
           const result = GeminiOcrResponseSchema.safeParse(invalidPayload);
           if (result.success) {
             throw new Error('Expected Zod validation to fail on unsupported currency');
+          }
+        },
+      },
+      {
+        id: 'OCR-23',
+        title: 'Gemini response contract: totalAmount value/confidence object',
+        description: 'قبول البنية المتفق عليها مع تعليمات Gemini ورفض القيمة الرقمية المجردة',
+        fn: async () => {
+          const validPayload = {
+            documentType: { value: 'invoice', confidence: 0.95 },
+            vendorName: { value: 'متجر', confidence: 0.9 },
+            customerName: { value: null, confidence: 0.9 },
+            invoiceNumber: { value: 'INV-1', confidence: 0.9 },
+            date: { value: '2026-01-01', confidence: 0.9 },
+            currency: { value: 'YER', confidence: 0.9 },
+            subtotal: { value: 100, confidence: 0.9 },
+            tax: { value: 10, confidence: 0.9 },
+            totalAmount: { value: 110, confidence: 0.98 },
+            lineItems: [],
+            rawText: 'sample text',
+            overallConfidence: 0.9,
+            warnings: [],
+          };
+          const validResult = GeminiOcrResponseSchema.safeParse(validPayload);
+          if (!validResult.success) {
+            throw new Error(`Expected Gemini object contract to pass: ${validResult.error.message}`);
+          }
+
+          const legacyScalarPayload = { ...validPayload, totalAmount: 110 };
+          if (GeminiOcrResponseSchema.safeParse(legacyScalarPayload).success) {
+            throw new Error('Expected scalar totalAmount to be rejected');
           }
         },
       },
