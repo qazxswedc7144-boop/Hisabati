@@ -129,7 +129,8 @@ export class SyncQueueAtomicityTestSuite {
           if (fallback.lastError !== 'simulated sync queue failure') {
             throw new Error(`Expected original enqueue error to be retained, got: ${fallback.lastError}`);
           }
-          if (fallback.payload?.operation !== 'CREATE') throw new Error('Fallback operation payload was not retained');
+          if (fallback.payload?.action !== 'CREATE') throw new Error('Fallback action was not retained');
+          if (fallback.payload?.trx?.marker !== 'durable-fallback') throw new Error('Fallback transaction payload was not retained');
         } finally {
           (syncEngine as any).enqueueMutation = originalEnqueue;
           await db.pendingSideEffects.where('sourceId').equals(entityId).delete();
