@@ -4,6 +4,7 @@ import { syncEngine } from '../services/syncEngine.service';
 import { googleDriveService } from '../services/googleDrive.service';
 import { tenantService } from '../services/TenantService';
 import { DATABASE_SCHEMA_VERSION } from '../database/schemaVersion';
+import { FinancialTransactionEngine } from '../services/transactionEngine.service';
 
 interface SyncQueueAtomicityResult {
   id: string;
@@ -98,6 +99,41 @@ export class SyncQueueAtomicityTestSuite {
         const operationIdIndex = db.syncQueue.schema.indexes.find(index => index.name === 'operationId');
         if (!operationIdIndex) throw new Error('syncQueue.operationId index is missing');
         if (operationIdIndex.unique) throw new Error('syncQueue.operationId must remain non-unique; no unique index was authorized in ROUND 2-E.2');
+      });
+
+      // T-S6: A failed sync enqueue must be preserved in the durable pending-side-effects outbox.
+      await runTest('T-S6', async () => {
+        const entityId = `${prefix}_fallback_transaction`;
+        const originalEnqueue = syncEngine.enqueueMutation;
+        const engine = new FinancialTransactionEngine();
+        try {
+          (syncEngine as any).enqueueMutation = async () => {
+            throw new Error('simulated sync queue failure');
+          };
+
+          await (engine as any).enqueueSyncMutation(
+            'transaction',
+            entityId,
+            'CREATE',
+            { marker: 'durable-fallback' },
+            `${prefix}_fallback_operation`
+          );
+
+          const fallback = await db.pendingSideEffects
+            .where('sourceId')
+            .equals(entityId)
+            .first();
+
+          if (!fallback) throw new Error('Expected a durable pending side effect after enqueue failure');
+          if (fallback.effectType !== 'SYNC_ENQUEUE') throw new Error('Unexpected fallback effect type');
+          if (fallback.lastError !== 'simulated sync queue failure') {
+            throw new Error(`Expected original enqueue error to be retained, got: ${fallback.lastError}`);
+          }
+          if (fallback.payload?.operation !== 'CREATE') throw new Error('Fallback operation payload was not retained');
+        } finally {
+          (syncEngine as any).enqueueMutation = originalEnqueue;
+          await db.pendingSideEffects.where('sourceId').equals(entityId).delete();
+        }
       });
 
       // T-S5: Pre-existing pending/processing rows are retained and no new row is added.
