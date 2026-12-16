@@ -1005,7 +1005,7 @@ export class FinancialTransactionEngine {
           sourceType: entityType,
           sourceId: entityId,
           effectType: 'SYNC_ENQUEUE',
-          payload: { operation, payload, operationId },
+          payload: { action: operation, trx: payload, operationId },
           createdAt: new Date().toISOString(),
           retries: 0,
           lastError: enqueueError?.message || String(enqueueError),
