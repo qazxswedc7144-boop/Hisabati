@@ -427,25 +427,10 @@ export class FinancialTransactionEngine {
     }
 
     if (!options?.isRemote) {
-      try {
-        await this.enqueueSyncMutation('transaction', trx.id, action, trx, trx.operationId);
-      } catch (sideEffectErr: any) {
-        console.warn('[PostProcess] Sync mutation enqueue failed', sideEffectErr);
-        try {
-          await db.pendingSideEffects.add({
-            id: 'pse_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-            sourceType: 'transaction',
-            sourceId: trx.id,
-            effectType: 'SYNC_ENQUEUE',
-            payload: { action, trx },
-            createdAt: new Date().toISOString(),
-            retries: 0,
-            lastError: sideEffectErr?.message,
-          });
-        } catch (dbErr) {
-          console.warn('[PostProcess] Failed to store pending side effect', dbErr);
-        }
-      }
+      // enqueueSyncMutation persists a durable fallback when the sync queue is unavailable.
+      // If both queueing and fallback persistence fail, propagate the error rather than
+      // silently reporting a fully completed post-commit workflow.
+      await this.enqueueSyncMutation('transaction', trx.id, action, trx, trx.operationId);
     }
   }
 
@@ -1011,8 +996,26 @@ export class FinancialTransactionEngine {
     try {
       const { syncEngine } = await import('./syncEngine.service');
       await syncEngine.enqueueMutation(entityType, entityId, operation, payload, operationId);
-    } catch {
-      // Non-blocking safeguard
+    } catch (enqueueError: any) {
+      // A committed local mutation must never lose its sync intent silently.
+      // Persist an outbox record so the recovery worker can retry it later.
+      try {
+        await db.pendingSideEffects.add({
+          id: 'pse_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10),
+          sourceType: entityType,
+          sourceId: entityId,
+          effectType: 'SYNC_ENQUEUE',
+          payload: { operation, payload, operationId },
+          createdAt: new Date().toISOString(),
+          retries: 0,
+          lastError: enqueueError?.message || String(enqueueError),
+        });
+      } catch (fallbackError: any) {
+        throw new AggregateError(
+          [enqueueError, fallbackError],
+          'Sync queue enqueue failed and the durable pending side effect could not be stored.'
+        );
+      }
     }
   }
 }
