@@ -22,7 +22,7 @@ export const GeminiOcrResponseSchema = z.object({
   currency: fieldSchema(z.enum(['YER', 'SAR', 'USD', 'AED'])),
   subtotal: fieldSchema(z.number().nullable()),
   tax: fieldSchema(z.number().nullable()),
-  totalAmount: z.number({ message: 'totalAmount must be a number' }),
+  totalAmount: fieldSchema(z.number().nullable()),
   lineItems: z.array(OcrLineItemSchema),
   rawText: z.string({ message: 'rawText must be a string' }),
   overallConfidence: z.number().min(0).max(1),
