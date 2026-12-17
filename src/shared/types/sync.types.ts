@@ -10,6 +10,7 @@ import { Transaction } from './transaction.types';
 import { SettingsEntry } from './settings.types';
 import { TrashItem } from './trash.types';
 import { AuditTrailEntry } from './rbac.types';
+import { CurrencyCode } from './common.types';
 
 export type SyncStatusType = 'idle' | 'syncing' | 'synced' | 'pending' | 'error' | 'offline' | 'retrying' | 'conflict';
 
@@ -81,6 +82,13 @@ export interface BackupMetadata {
   totalCreditSum: number;
   totalDebitMinor?: number;
   totalCreditMinor?: number;
+  /** Currency-separated backup totals; legacy scalar totals represent the default currency only. */
+  totalsByCurrency?: Partial<Record<CurrencyCode, {
+    totalDebitSum: number;
+    totalCreditSum: number;
+    totalDebitMinor: number;
+    totalCreditMinor: number;
+  }>>;
 
   integrityHash: string;
   keyFingerprint?: string; // 2.1: SHA-256 fingerprint of the encryption key
