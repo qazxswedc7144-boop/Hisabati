@@ -58,7 +58,7 @@ export class FinancialSnapshotService {
     const integrityHash = await Dexie.waitFor(calculateSHA256(payloadToHash));
     
     const snapshot: FinancialSnapshot = {
-      id: `snap_${Date.now()}`,
+      id: `snap_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
       organizationId: orgId,
       createdAt,
       ledgerRevision,
