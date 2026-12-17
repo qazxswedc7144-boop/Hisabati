@@ -646,8 +646,10 @@ export class FinancialTransactionEngine {
         accountId: source.accountId,
         type: source.type === 'debit' ? 'credit' : 'debit',
         amountMinor,
-        amount: minorToDecimal(amountMinor, currency),
+        // A migrated legacy source must keep its historical decimal representation on the mirror entry.
+        amount: source.moneyRepresentation === 'legacy-2dp' ? source.amount : minorToDecimal(amountMinor, currency),
         currency,
+        moneyRepresentation: source.moneyRepresentation,
         date: now.slice(0, 10),
         note: `عكس القيد ${id}: ${normalizedReason}`,
         operationId: reversalOperationId,
