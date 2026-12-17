@@ -349,7 +349,17 @@ export class FinancialIntelligenceEngine {
     customTransactions?: Transaction[],
     customAccounts?: Account[]
   ): Promise<FinancialIntelligenceReport> {
-    const activeCurrency = await settingsRepository.get<CurrencyCode>('currency', 'YER') || 'YER';
+    // Align forecast scaling with supplied ledger data rather than blindly applying
+    // the system default to accounts/transactions in another currency.
+    const suppliedCurrencies = new Set([
+      ...(customAccounts || []).map(account => account.currency),
+      ...(customTransactions || []).map(transaction => transaction.currency),
+    ].filter(Boolean));
+    if (suppliedCurrencies.size > 1) {
+      throw new Error('[Financial Safety] Financial intelligence report cannot combine multiple currencies; request one currency at a time.');
+    }
+    const activeCurrency = (suppliedCurrencies.values().next().value as CurrencyCode | undefined)
+      || await settingsRepository.get<CurrencyCode>('currency', 'YER') || 'YER';
     const decimals = getCurrencyDecimals(activeCurrency);
 
     // If custom data is provided, we use it (e.g. for testing). 
