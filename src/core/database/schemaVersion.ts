@@ -6,7 +6,7 @@
  * - 1.5: Added MIN_SUPPORTED_* version constants for backward compatibility enforcement.
  */
 
-export const DATABASE_SCHEMA_VERSION: number = 13;
+export const DATABASE_SCHEMA_VERSION: number = 14;
 export const BACKUP_SCHEMA_VERSION = 6;
 export const FINANCIAL_FORMAT_VERSION = 1;
 
