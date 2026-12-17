@@ -1,6 +1,7 @@
 import { CurrencyCode } from '@/shared/types';
 import { decimalToMinor, minorToDecimal, assertValidMinorUnit, isValidMinorUnit } from './converter';
 import { assertDualMoneyRepresentation } from './validator';
+import { isLegacyTwoDecimalRepresentation, LEGACY_MONEY_REPRESENTATION } from './legacyMoneyMigration';
 
 export interface ValidatedFinancialAmount {
   amountMinor: number;
@@ -85,6 +86,11 @@ export function validateAndResolveFinancialAmount(
         throw new RangeError('يرجى إدخال مبلغ موجب، ويتم تحديد الاتجاه بنوع العملية (مدين أو دائن)');
       }
       assertDualMoneyRepresentation(amountNum, minorNum, currency, representation);
+      // Preserve the exact historical decimal alongside its explicitly marked legacy minor-unit scale.
+      // Re-deriving it with the currency's canonical precision would silently rewrite the old value.
+      if (representation === LEGACY_MONEY_REPRESENTATION && isLegacyTwoDecimalRepresentation(amountNum, minorNum, currency)) {
+        return { amountMinor: minorNum, amount: amountNum };
+      }
     }
 
     const derivedAmount = minorToDecimal(minorNum, currency);
