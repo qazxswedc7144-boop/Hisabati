@@ -132,6 +132,34 @@ export const ImmutableLedgerTestSuite = {
       const balAfterDoublePost = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
       addResult(10, 'إعادة الترحيل (POST) لعملية مرحلة لا يضاعف الرصيد', balBeforeDoublePost === balAfterDoublePost);
 
+      // REV-003: A posted entry is reversed by a linked opposite posted entry.
+      const reverseSource = await transactionEngine.createTransaction({
+        accountId: testAccountId, type: 'debit', amount: 250, status: 'posted',
+        date: '2026-01-02', operationId: 'rev003_source_' + Date.now(),
+      });
+      const beforeReverse = (await db.accounts.get(testAccountId))?.currentBalanceMinor || 0;
+      const reverseActor = { id: 'rev003_owner', name: 'REV003 Owner', role: 'owner' as const };
+      const reversingEntry = await transactionEngine.reverseTransaction(reverseSource.id, 'تصحيح قيد تجريبي', reverseActor);
+      const sourceAfterReverse = await db.transactions.get(reverseSource.id);
+      const afterReverse = await db.accounts.get(testAccountId);
+      addResult(18, 'REV-003: إنشاء قيد معاكس مرتبط يحافظ على الأصل ويعيد صافي الرصيد', Boolean(
+        sourceAfterReverse?.status === 'reversed' &&
+        sourceAfterReverse.reversalTransactionId === reversingEntry.id &&
+        reversingEntry.reversalOfTransactionId === reverseSource.id &&
+        reversingEntry.type === 'credit' && reversingEntry.status === 'posted' &&
+        afterReverse?.currentBalanceMinor === beforeReverse
+      ));
+
+      const repeatedReversal = await transactionEngine.reverseTransaction(reverseSource.id, 'طلب مكرر', reverseActor);
+      const reversalCount = await db.transactions.filter(t => t.reversalOfTransactionId === reverseSource.id).count();
+      addResult(19, 'REV-003: العكس المتكرر idempotent ولا ينشئ قيداً ثانياً', repeatedReversal.id === reversingEntry.id && reversalCount === 1);
+
+      let viewerDenied = false;
+      try {
+        await transactionEngine.reverseTransaction(reverseSource.id, 'محاولة مشاهد', { id: 'rev003_viewer', name: 'Viewer', role: 'viewer' });
+      } catch { viewerDenied = true; }
+      addResult(20, 'REV-003: رفض العكس دون صلاحيات الإنشاء والتحديث', viewerDenied);
+
       // K. Failure during postTransaction -> Rollback
       const rollbackTrxId = 'trx_rollback_' + Date.now();
       await db.transactions.add({
