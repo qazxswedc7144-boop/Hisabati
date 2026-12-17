@@ -210,6 +210,7 @@ export class AIResponseService {
     const card: AICardData = {
       cardType: 'top_debtors_card',
       title: 'أعلى المدينين (أكثر ديون لك)',
+      currency,
       accountsList: debtors.map((d) => d.account),
       sourceExplanation: `إجمالي المشمولين في القائمة: ${debtors.length} عملاء`,
     };
@@ -238,6 +239,7 @@ export class AIResponseService {
       title: 'ملخص الحركة المالية لهذا الشهر',
       amount: summary.netBalance,
       formattedAmount: formatCurrency(summary.netBalance, currency),
+      currency,
       sourceExplanation: `العمليات: ${summary.totalTransactions} | الحسابات النشطة: ${summary.activeAccountsCount}`,
     };
 
