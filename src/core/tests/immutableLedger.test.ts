@@ -160,6 +160,29 @@ export const ImmutableLedgerTestSuite = {
       const reversalCount = await db.transactions.filter(t => t.reversalOfTransactionId === reverseSource.id).count();
       addResult(19, 'REV-003: العكس المتكرر idempotent ولا ينشئ قيداً ثانياً', repeatedReversal.id === reversingEntry.id && reversalCount === 1);
 
+      // REV-002 + REV-003: reversing a marked legacy row must preserve its exact historical decimal pair.
+      const legacyReverseSource = await transactionEngine.createTransaction({
+        accountId: testAccountId, type: 'debit', amount: 250, status: 'posted',
+        date: '2026-01-02', operationId: 'rev003_legacy_source_' + Date.now(),
+      });
+      await db.transactions.update(legacyReverseSource.id, {
+        amount: 2.5,
+        moneyRepresentation: 'legacy-2dp',
+      } as any);
+      const legacyReversal = await transactionEngine.reverseTransaction(
+        legacyReverseSource.id,
+        'عكس سجل قديم معلّم',
+        reverseActor
+      );
+      const persistedLegacyReversal = await db.transactions.get(legacyReversal.id);
+      addResult(
+        21,
+        'REV-002/003: العكس يحافظ على قيمة السجل القديم وعلامة تمثيله دون إعادة تفسير',
+        persistedLegacyReversal?.amount === 2.5 &&
+          persistedLegacyReversal.amountMinor === 250 &&
+          persistedLegacyReversal.moneyRepresentation === 'legacy-2dp'
+      );
+
       let viewerDenied = false;
       try {
         await transactionEngine.reverseTransaction(reverseSource.id, 'محاولة مشاهد', { id: 'rev003_viewer', name: 'Viewer', role: 'viewer' });
