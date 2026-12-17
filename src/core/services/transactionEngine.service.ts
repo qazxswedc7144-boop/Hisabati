@@ -28,7 +28,7 @@ import { auditTrailService } from './rbac/AuditTrail.service';
 import { financialAuditService } from './financialAudit.service';
 import { settingsRepository, DEFAULT_SETTINGS } from '../repositories/settings.repository';
 import { useSettingsStore } from '@/shared/stores/settingsStore';
-import { decimalToMinor } from '../money/converter';
+import { decimalToMinor, minorToDecimal, isValidMinorUnit } from '../money/converter';
 import { getCurrencyDecimals, resolveRequiredCurrency } from '../money/currency';
 import { assertDualMoneyRepresentation } from '../money/validator';
 import { validateAndResolveFinancialAmount } from '../money/financialSafety';
@@ -585,6 +585,151 @@ export class FinancialTransactionEngine {
       }
     }
   }
+  async reverseTransaction(id: string, reason: string, actor?: AuditActor): Promise<Transaction> {
+    const currentActor = actor || rbacGuard.getActiveActor();
+    const normalizedReason = reason.trim();
+    if (!normalizedReason) throw new Error('سبب عكس القيد مطلوب');
+
+    await rbacGuard.assertPermission('transactions:create', {
+      actor: currentActor, targetType: 'transaction', targetId: id,
+      details: `إنشاء قيد عكسي للعملية ${id}`,
+    });
+    await rbacGuard.assertPermission('transactions:update', {
+      actor: currentActor, targetType: 'transaction', targetId: id,
+      details: `ربط القيد الأصلي بالقيد العكسي ${id}`,
+    });
+
+    const activeDb = getDb();
+    const now = new Date().toISOString();
+    const reversalOperationId = `reverse_${id}`;
+    let sourceAfter: Transaction | undefined;
+    let reversal: Transaction | undefined;
+    let accountAfter: Account | undefined;
+
+    await activeDb.transaction('rw', activeDb.transactions, activeDb.accounts, activeDb.settings, activeDb.financialAuditLogs, async (transaction) => {
+      const txTable = transaction.table('transactions');
+      const source = await txTable.get(id) as Transaction | undefined;
+      if (!source) throw new Error('القيد الأصلي غير موجود');
+
+      const existingReversal = await txTable.filter((row: Transaction) => row.reversalOfTransactionId === id).first() as Transaction | undefined;
+      if (source.reversalTransactionId) {
+        if (existingReversal && existingReversal.id === source.reversalTransactionId) {
+          reversal = existingReversal;
+          sourceAfter = source;
+          accountAfter = await transaction.table('accounts').get(source.accountId);
+          return;
+        }
+        throw new Error('حالة عكس القيد غير متسقة؛ يلزم فحص سجل التدقيق قبل المتابعة');
+      }
+      if (existingReversal) throw new Error('يوجد قيد عكسي مرتبط دون رابط على القيد الأصلي');
+      const sourceStatus = source.status || 'posted';
+      if (sourceStatus !== 'posted') throw new Error('يمكن عكس القيود المرحلة (POSTED) فقط');
+
+      const account = await transaction.table('accounts').get(source.accountId) as Account | undefined;
+      if (!account) throw new Error('الحساب المرتبط بالقيد الأصلي غير موجود');
+      const settings = await transaction.table('settings').get('currency');
+      const currency = resolveRequiredCurrency({
+        transactionCurrency: source.currency,
+        accountCurrency: account.currency,
+        systemCurrency: settings?.value || 'YER',
+      });
+      if (account.currency && account.currency !== currency) {
+        throw new Error('عملة القيد الأصلي لا تطابق عملة الحساب؛ أوقف العكس لحماية الرصيد');
+      }
+      const amountMinor = source.amountMinor ?? decimalToMinor(source.amount, currency);
+      if (!isValidMinorUnit(amountMinor) || amountMinor <= 0) {
+        throw new Error('مبلغ القيد الأصلي غير صالح ولا يمكن عكسه بأمان');
+      }
+      const reversalId = `trx_reverse_${id}`;
+      const reversalRecord: Transaction = {
+        id: reversalId,
+        accountId: source.accountId,
+        type: source.type === 'debit' ? 'credit' : 'debit',
+        amountMinor,
+        amount: minorToDecimal(amountMinor, currency),
+        currency,
+        date: now.slice(0, 10),
+        note: `عكس القيد ${id}: ${normalizedReason}`,
+        operationId: reversalOperationId,
+        status: 'posted',
+        postedAt: now,
+        postedBy: currentActor.id,
+        reversalOfTransactionId: id,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const updatedSource: Transaction = {
+        ...source,
+        status: 'reversed',
+        reversalTransactionId: reversalId,
+        reversedAt: now,
+        reversedBy: currentActor.id,
+        updatedAt: now,
+      };
+
+      await txTable.add(reversalRecord);
+      await txTable.put(updatedSource);
+      await this.recalculateAccountBalanceIncremental(source.accountId, {
+        amountMinor,
+        type: reversalRecord.type,
+        action: 'add',
+        date: reversalRecord.date,
+      }, currency, transaction);
+
+      await financialAuditService.logFinancialEvent({
+        eventType: 'TRANSACTION_REVERSE',
+        targetType: 'transaction',
+        targetId: id,
+        amountMinor,
+        currency,
+        operationId: reversalOperationId,
+        beforeState: {
+          amountMinor, accountId: source.accountId, type: source.type, revision: source.id,
+        },
+        afterState: {
+          amountMinor, accountId: source.accountId, type: reversalRecord.type, revision: reversalRecord.id,
+        },
+        metadata: { reason: normalizedReason, reversalTransactionId: reversalId, actorId: currentActor.id },
+        tx: transaction,
+      });
+      sourceAfter = updatedSource;
+      reversal = reversalRecord;
+      accountAfter = await transaction.table('accounts').get(source.accountId);
+    });
+
+    if (!sourceAfter || !reversal || !accountAfter) throw new Error('تعذر إكمال عملية عكس القيد');
+
+    // Always attempt both post-commit sync intents. A failure to persist one outbox
+    // item must not prevent the other intent from being attempted.
+    const postCommitErrors: unknown[] = [];
+    try {
+      // Use a distinct queue idempotency key for UPDATE while preserving the
+      // source transaction's original operationId inside its business payload.
+      await this.postProcessTransaction(
+        sourceAfter,
+        'UPDATE',
+        currentActor,
+        accountAfter,
+        undefined,
+        `${reversalOperationId}_source_update`
+      );
+    } catch (error) {
+      postCommitErrors.push(error);
+    }
+    try {
+      await this.postProcessTransaction(reversal, 'CREATE', currentActor, accountAfter);
+    } catch (error) {
+      postCommitErrors.push(error);
+    }
+    if (postCommitErrors.length) {
+      throw new AggregateError(
+        postCommitErrors,
+        'The reversal was committed locally, but one or more post-commit sync intents could not be queued or persisted.'
+      );
+    }
+    return reversal;
+  }
+
 
   /**
    * Updates an existing transaction and updates balances of all affected accounts.
