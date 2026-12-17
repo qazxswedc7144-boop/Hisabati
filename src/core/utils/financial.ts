@@ -80,8 +80,9 @@ export function computeAccountMetricsFromTransactions(
   for (const trx of transactions) {
     // Phase 2 Fix: Only POSTED transactions (and legacy without status) affect the balance.
     // DRAFT and REVERSED are excluded from financial totals.
-    const status = trx.status || 'posted'; 
-    if (status !== 'posted') continue;
+    const status = trx.status || 'posted';
+    const isReversedSource = status === 'reversed' && Boolean(trx.reversalTransactionId);
+    if (status !== 'posted' && !isReversedSource) continue;
 
     postedCount++;
     let amountUnits: number;
@@ -156,7 +157,8 @@ export function computeStatementRunningBalances(
   for (const trx of chronological) {
     // Phase 2 Fix: Only POSTED transactions affect the running balance.
     const status = trx.status || 'posted';
-    if (status !== 'posted') {
+    const isReversedSource = status === 'reversed' && Boolean(trx.reversalTransactionId);
+    if (status !== 'posted' && !isReversedSource) {
       // For non-posted items, the running balance remains what it was before this item
       itemMap.set(trx.id, {
         decimal: minorToDecimal(runningUnits, activeCurrency),
