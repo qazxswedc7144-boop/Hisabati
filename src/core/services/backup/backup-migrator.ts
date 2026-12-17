@@ -11,7 +11,7 @@ import {
 } from '../../database/schemaVersion';
 import { BackupPayload, BackupMetadata } from '@/shared/types';
 import { Account, Transaction, SettingsEntry, CurrencyCode } from '@/shared/types';
-import { decimalToMinor } from '../../money/converter';
+import { decimalToMinor, minorToDecimal } from '../../money/converter';
 
 /**
  * Extracts and resolves the backup schema version from metadata.
@@ -212,24 +212,37 @@ export function migrateBackupV5ToV6(payload: unknown): BackupPayload {
 
   const accountsMap = new Map((migrated.accounts || []).map(a => [a.id, a]));
 
-  let totalDebitMinor = 0;
-  let totalCreditMinor = 0;
+  const totalsByCurrency: Partial<Record<CurrencyCode, {
+    totalDebitMinor: number;
+    totalCreditMinor: number;
+    totalDebitSum: number;
+    totalCreditSum: number;
+  }>> = {};
   const txs = Array.isArray(migrated.transactions) ? migrated.transactions : [];
-  
+
   if (Array.isArray(migrated.transactions)) {
     migrated.transactions = migrated.transactions.map(t => {
       const acc = accountsMap.get(t.accountId);
       const currency = (t.currency as CurrencyCode) || (acc?.currency as CurrencyCode) || systemCurrency;
-      
+
       const minor = (typeof t.amountMinor === 'number' && isFinite(t.amountMinor))
         ? t.amountMinor
         : decimalToMinor(t.amount || 0, currency as string);
-      
+
       const status = t.status || 'posted';
+      const group = totalsByCurrency[currency] || {
+        totalDebitMinor: 0,
+        totalCreditMinor: 0,
+        totalDebitSum: 0,
+        totalCreditSum: 0,
+      };
       if (status === 'posted') {
-        if (t.type === 'debit') totalDebitMinor += minor;
-        else if (t.type === 'credit') totalCreditMinor += minor;
+        if (t.type === 'debit') group.totalDebitMinor += minor;
+        else if (t.type === 'credit') group.totalCreditMinor += minor;
       }
+      group.totalDebitSum = minorToDecimal(group.totalDebitMinor, currency);
+      group.totalCreditSum = minorToDecimal(group.totalCreditMinor, currency);
+      totalsByCurrency[currency] = group;
 
       return {
         ...t,
@@ -240,8 +253,17 @@ export function migrateBackupV5ToV6(payload: unknown): BackupPayload {
     });
   }
 
-  migrated.metadata.totalDebitMinor = totalDebitMinor;
-  migrated.metadata.totalCreditMinor = totalCreditMinor;
+  const defaultTotals = totalsByCurrency[systemCurrency] || {
+    totalDebitMinor: 0,
+    totalCreditMinor: 0,
+    totalDebitSum: 0,
+    totalCreditSum: 0,
+  };
+  migrated.metadata.totalDebitMinor = defaultTotals.totalDebitMinor;
+  migrated.metadata.totalCreditMinor = defaultTotals.totalCreditMinor;
+  // Keep legacy decimal totals unchanged so the original V5 integrity hash remains verifiable.
+  // totalsByCurrency is authoritative for migrated multi-currency payloads; minor-unit scalars are default-currency only.
+  migrated.metadata.totalsByCurrency = totalsByCurrency;
   migrated.metadata.backupSchemaVersion = 6;
   migrated.metadata.schemaVersion = 6;
   migrated.metadata.databaseSchemaVersion = DATABASE_SCHEMA_VERSION;

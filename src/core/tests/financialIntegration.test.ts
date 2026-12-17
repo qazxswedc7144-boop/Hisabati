@@ -122,6 +122,95 @@ export class FinancialIntegrationTestSuite {
       }
     });
 
+    // REV-001: Global totals must remain separated by currency.
+    await run('REV-001-01', 'فصل ملخص الحسابات حسب العملة وعدم جمع الوحدات الصغرى المختلفة', async () => {
+      const beforeYer = await engine.getGlobalSummary('YER');
+      const beforeSar = await engine.getGlobalSummary('SAR');
+      const yer = await accountRepository.create({ name: 'حساب اختبار YER', phone: '771001001', currency: 'YER' });
+      const sar = await accountRepository.create({ name: 'حساب اختبار SAR', phone: '771001002', currency: 'SAR' });
+      const backupBefore = await backupService.generateBackupPayload({ internal: true });
+      await engine.createTransaction({ accountId: yer.id, type: 'debit', amount: 100, currency: 'YER', date: '2026-12-01' });
+      await engine.createTransaction({ accountId: sar.id, type: 'debit', amount: 1.25, currency: 'SAR', date: '2026-12-01' });
+      const backupAfter = await backupService.generateBackupPayload({ internal: true });
+      const backupYerDelta = (backupAfter.metadata.totalsByCurrency?.YER?.totalDebitMinor || 0) -
+        (backupBefore.metadata.totalsByCurrency?.YER?.totalDebitMinor || 0);
+      const backupSarDelta = (backupAfter.metadata.totalsByCurrency?.SAR?.totalDebitMinor || 0) -
+        (backupBefore.metadata.totalsByCurrency?.SAR?.totalDebitMinor || 0);
+      if (backupYerDelta !== 100 || backupSarDelta !== 125) {
+        throw new Error(`Backup metadata mixed currency totals: YER delta=${backupYerDelta}, SAR delta=${backupSarDelta}`);
+      }
+      if (backupAfter.metadata.totalDebitMinor! - backupBefore.metadata.totalDebitMinor! !== 100) {
+        throw new Error('Legacy backup scalar totalDebitMinor must represent the default YER currency only');
+      }
+      const tamperedBackup = structuredClone(backupAfter);
+      if (!tamperedBackup.metadata.totalsByCurrency?.YER) {
+        throw new Error('Backup metadata omitted the YER currency totals');
+      }
+      tamperedBackup.metadata.totalsByCurrency.YER.totalDebitMinor += 1;
+      const tamperedValidation = await backupService.validateBackupPayload(tamperedBackup);
+      if (tamperedValidation.isValid) {
+        throw new Error('Backup integrity hash did not detect tampering with totalsByCurrency');
+      }
+      const summary = await engine.getGlobalSummary();
+      const yerDelta = (summary.byCurrency?.YER?.totalDebitMinor || 0) - (beforeYer.byCurrency?.YER?.totalDebitMinor || 0);
+      const sarDelta = (summary.byCurrency?.SAR?.totalDebitMinor || 0) - (beforeSar.byCurrency?.SAR?.totalDebitMinor || 0);
+      if (yerDelta !== 100) throw new Error(`إجمالي YER غير معزول أو غير صحيح: ${yerDelta}`);
+      if (sarDelta !== 125) throw new Error(`إجمالي SAR غير معزول أو غير صحيح: ${sarDelta}`);
+      if (summary.totalDebitMinor - beforeYer.totalDebitMinor !== 100) {
+        throw new Error('الحقول الرقمية القديمة يجب أن تمثل عملة النظام YER فقط');
+      }
+      const sarSummary = await engine.getGlobalSummary('SAR');
+      if (sarSummary.totalDebitMinor - beforeSar.totalDebitMinor !== 125) {
+        throw new Error('تحديد عملة SAR لم يرجع إجمالي SAR فقط');
+      }
+      await db.transactions.where('accountId').equals(yer.id).delete();
+      await db.transactions.where('accountId').equals(sar.id).delete();
+      await db.accounts.bulkDelete([yer.id, sar.id]);
+    });
+
+    // REV-001: Scalar report endpoints must refuse multi-currency aggregation.
+    await run('REV-001-03', 'رفض تقارير المؤسسة جمع أرصدة YER وSAR في رقم واحد', async () => {
+      const yer = await accountRepository.create({ name: 'تقرير YER', phone: '771001003', currency: 'YER' });
+      const sar = await accountRepository.create({ name: 'تقرير SAR', phone: '771001004', currency: 'SAR' });
+      let summaryRejected = false;
+      let receivablesRejected = false;
+      try {
+        await reportService.getFinancialSummary();
+      } catch (error: any) {
+        summaryRejected = String(error?.message || error).includes('different currencies');
+      }
+      try {
+        await reportService.getReceivablesReport();
+      } catch (error: any) {
+        receivablesRejected = String(error?.message || error).includes('different currencies');
+      } finally {
+        await db.accounts.bulkDelete([yer.id, sar.id]);
+      }
+      if (!summaryRejected || !receivablesRejected) {
+        throw new Error('A global report produced scalar totals for a mixed-currency account set');
+      }
+    });
+
+    // REV-001: Account statements must reject mixed-currency ledger rows.
+    await run('REV-001-02', 'رفض حساب مؤشرات حساب واحد من معاملات بعملات متعارضة', async () => {
+      const { computeAccountMetricsFromTransactions } = await import('../utils/financial');
+      let rejected = false;
+      try {
+        computeAccountMetricsFromTransactions([
+          { id: 'rev001_yer', accountId: 'acc_rev001', type: 'debit', amount: 100, amountMinor: 100, currency: 'YER', date: '2026-12-01', createdAt: '', updatedAt: '' },
+          { id: 'rev001_sar', accountId: 'acc_rev001', type: 'debit', amount: 1, amountMinor: 100, currency: 'SAR', date: '2026-12-02', createdAt: '', updatedAt: '' },
+        ], 'YER');
+      } catch { rejected = true; }
+      if (!rejected) throw new Error('لم يتم رفض سجل حساب يحتوي على عملتين مختلفتين');
+
+      const yerAccount = await accountRepository.create({ name: 'حساب منع خلط العملة', phone: '771001003', currency: 'YER' });
+      let writeRejected = false;
+      try {
+        await engine.createTransaction({ accountId: yerAccount.id, type: 'debit', amount: 1.25, currency: 'SAR', date: '2026-12-03' });
+      } catch { writeRejected = true; }
+      if (!writeRejected) throw new Error('تم قبول معاملة SAR على حساب عملته YER');
+    });
+
     // FIN-04: Multi-Currency Dual Representation Consistency
     await run('FIN-04', 'التحقق من صحة التمثيل المزدوج عبر مختلف العملات (YER, SAR, USD, KWD)', async () => {
       // YER (0 decimals, factor 1)

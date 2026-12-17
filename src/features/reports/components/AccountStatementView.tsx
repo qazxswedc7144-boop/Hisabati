@@ -154,6 +154,8 @@ export const AccountStatementView: React.FC<AccountStatementViewProps> = ({
     );
   }, [accounts, selectedAccountId]);
 
+  const displayCurrency = selectedAccount?.currency || currency;
+
   const normalizedAccountSearch = normalizeSearchText(accountSearch);
   const hasAccountSearch = normalizedAccountSearch.length > 0;
 
@@ -314,7 +316,7 @@ export const AccountStatementView: React.FC<AccountStatementViewProps> = ({
   const handlePrint = useCallback(() => {
     if (!statement) return;
     setIsMenuOpen(false);
-    pdfGenerator.printStatement(statement, currency);
+    pdfGenerator.printStatement(statement, displayCurrency);
   }, [statement, currency]);
 
   const handleExportExcel = useCallback(async () => {
@@ -801,7 +803,7 @@ export const AccountStatementView: React.FC<AccountStatementViewProps> = ({
                   statement.closingBalance
                 )}`}
               >
-                {formatCurrency(Math.abs(statement.closingBalance), currency)}
+                {formatCurrency(Math.abs(statement.closingBalance), displayCurrency)}
                 <span className="ms-1.5 text-xs font-bold text-slate-500 dark:text-slate-400">
                   {balanceLabel(statement.closingBalance)}
                 </span>

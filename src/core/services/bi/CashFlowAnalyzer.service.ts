@@ -35,9 +35,6 @@ export class CashFlowAnalyzer {
     customTransactions?: Transaction[],
     limitPeriods: number = 12
   ): Promise<CashFlowAnalysis> {
-    const activeCurrency = await settingsRepository.get<CurrencyCode>('currency', 'YER') || 'YER';
-    const decimals = getCurrencyDecimals(activeCurrency);
-
     let transactions: Transaction[];
     
     if (customTransactions) {
@@ -63,6 +60,16 @@ export class CashFlowAnalyzer {
         .aboveOrEqual(startDateStr)
         .toArray();
     }
+
+    // Cash-flow figures are scalar. Never combine transactions with different
+    // currency scales; use their explicit currency when supplied, else system default.
+    const transactionCurrencies = new Set(transactions.map(transaction => transaction.currency).filter(Boolean));
+    if (transactionCurrencies.size > 1) {
+      throw new Error('[Financial Safety] Cash-flow analysis cannot combine transactions with different currencies; analyze one currency at a time.');
+    }
+    const activeCurrency = (transactionCurrencies.values().next().value as CurrencyCode | undefined)
+      || await settingsRepository.get<CurrencyCode>('currency', 'YER') || 'YER';
+    const decimals = getCurrencyDecimals(activeCurrency);
 
     // Sort transactions chronologically (oldest to newest)
     const sorted = [...transactions].sort((a, b) => {

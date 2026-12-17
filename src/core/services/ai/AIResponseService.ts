@@ -8,6 +8,7 @@ import { fromMinorUnits } from '@/core/utils/financial';
 import { formatCurrency } from '@/core/utils/formatters';
 import {
   Account,
+  CurrencyCode,
   AccountStatementReport,
   FinancialSummaryReport,
   PayablesReport,
@@ -19,7 +20,8 @@ export class AIResponseService {
    * Formats response for GET_TOTAL_RECEIVABLES
    */
   public formatReceivablesResponse(report: ReceivablesReport): AIResponse {
-    const formatted = formatCurrency(report.totalAmount, 'YER');
+    const currency = report.currency || 'YER';
+    const formatted = formatCurrency(report.totalAmount, currency);
     const text = report.accountsCount > 0
       ? `إجمالي المبالغ المستحقة لك عند العملاء هو ${formatted} موزعة على ${report.accountsCount} حساب.`
       : `لا توجد ديون مستحقة لك حالياً عند أي عميل.`;
@@ -29,7 +31,7 @@ export class AIResponseService {
       title: 'إجمالي المبالغ المستحقة لك',
       amount: report.totalAmount,
       formattedAmount: formatted,
-      currency: 'YER',
+      currency,
       accountsCount: report.accountsCount,
       accountsList: report.items.slice(0, 5).map((i) => i.account),
       sourceExplanation: `المصدر: ${report.accountsCount} حساب مسجل | آخر تحديث: الآن`,
@@ -49,7 +51,8 @@ export class AIResponseService {
    * Formats response for GET_TOTAL_PAYABLES
    */
   public formatPayablesResponse(report: PayablesReport): AIResponse {
-    const formatted = formatCurrency(report.totalAmount, 'YER');
+    const currency = report.currency || 'YER';
+    const formatted = formatCurrency(report.totalAmount, currency);
     const text = report.accountsCount > 0
       ? `إجمالي الديون والمبالغ المستحقة عليك للآخرين هو ${formatted} موزعة على ${report.accountsCount} حساب.`
       : `لا توجد أي ديون مستحقة عليك حالياً. جميع التزاماتك مسددة!`;
@@ -59,7 +62,7 @@ export class AIResponseService {
       title: 'إجمالي المبالغ المستحقة عليك',
       amount: report.totalAmount,
       formattedAmount: formatted,
-      currency: 'YER',
+      currency,
       accountsCount: report.accountsCount,
       accountsList: report.items.slice(0, 5).map((i) => i.account),
       sourceExplanation: `المصدر: ${report.accountsCount} حساب مسجل | آخر تحديث: الآن`,
@@ -83,8 +86,10 @@ export class AIResponseService {
     totalCredit: number;
     netBalance: number;
     totalTransactions: number;
+    currency?: CurrencyCode;
   }): AIResponse {
-    const formattedNet = formatCurrency(Math.abs(summary.netBalance), 'YER');
+    const currency = summary.currency || 'YER';
+    const formattedNet = formatCurrency(Math.abs(summary.netBalance), currency);
     let text = '';
     if (summary.netBalance > 0) {
       text = `صافي وضعك المالي إيجابي بمبلغ ${formattedNet} لصالحك (لك عند الناس أكثر مما عليك).`;
@@ -99,7 +104,7 @@ export class AIResponseService {
       title: 'صافي الوضع المالي',
       amount: summary.netBalance,
       formattedAmount: formattedNet,
-      currency: 'YER',
+      currency,
       sourceExplanation: `إجمالي الحركات: ${summary.totalTransactions} حركة مالية`,
     };
 
@@ -117,7 +122,8 @@ export class AIResponseService {
    * Formats response for GET_ACCOUNT_BALANCE
    */
   public formatAccountBalanceResponse(account: Account): AIResponse {
-    const formatted = formatCurrency(Math.abs(account.currentBalance), 'YER');
+    const currency = account.currency || 'YER';
+    const formatted = formatCurrency(Math.abs(account.currentBalance), currency);
     let text = '';
 
     if (account.currentBalance > 0) {
@@ -133,7 +139,7 @@ export class AIResponseService {
       title: `رصيد حساب: ${account.name}`,
       amount: account.currentBalance,
       formattedAmount: formatted,
-      currency: 'YER',
+      currency,
       account,
       sourceExplanation: `عدد العمليات: ${account.transactionCount} | آخر حركة: ${account.updatedAt.split('T')[0]}`,
     };
@@ -152,7 +158,8 @@ export class AIResponseService {
    * Formats response for GET_ACCOUNT_STATEMENT
    */
   public formatAccountStatementResponse(statement: AccountStatementReport): AIResponse {
-    const formattedCurrent = formatCurrency(Math.abs(statement.closingBalance), 'YER');
+    const currency = statement.account.currency || 'YER';
+    const formattedCurrent = formatCurrency(Math.abs(statement.closingBalance), currency);
     const text = `كشف حساب "${statement.account.name}": الرصيد الحالي هو ${formattedCurrent} بإجمالي ${statement.transactions.length} عملية مسجلة.`;
 
     const card: AICardData = {
@@ -160,7 +167,7 @@ export class AIResponseService {
       title: `كشف حساب: ${statement.account.name}`,
       amount: statement.closingBalance,
       formattedAmount: formattedCurrent,
-      currency: 'YER',
+      currency,
       account: statement.account,
       statementItems: statement.transactions.slice(-5).map((it) => ({
         date: it.date,
@@ -197,12 +204,14 @@ export class AIResponseService {
     }
 
     const topOne = debtors[0];
-    const formattedTop = formatCurrency(topOne.balance, 'YER');
+    const currency = topOne.account.currency || 'YER';
+    const formattedTop = formatCurrency(topOne.balance, currency);
     const text = `أكثر شخص عليه دين هو "${topOne.account.name}" بمبلغ ${formattedTop}. إليك قائمة أعلى المدينين:`;
 
     const card: AICardData = {
       cardType: 'top_debtors_card',
       title: 'أعلى المدينين (أكثر ديون لك)',
+      currency,
       accountsList: debtors.map((d) => d.account),
       sourceExplanation: `إجمالي المشمولين في القائمة: ${debtors.length} عملاء`,
     };
@@ -221,15 +230,17 @@ export class AIResponseService {
    * Formats response for GET_PERIOD_SUMMARY
    */
   public formatFinancialSummaryResponse(summary: FinancialSummaryReport): AIResponse {
-    const formattedDebit = formatCurrency(summary.totalDebit, 'YER');
-    const formattedCredit = formatCurrency(summary.totalCredit, 'YER');
+    const currency = summary.currency || 'YER';
+    const formattedDebit = formatCurrency(summary.totalDebit, currency);
+    const formattedCredit = formatCurrency(summary.totalCredit, currency);
     const text = `ملخص الفترة الحالية: إجمالي ما قيدته على العملاء ${formattedDebit}، وإجمالي ما استلمته أو سجلته لهم ${formattedCredit} عبر ${summary.totalTransactions} عملية.`;
 
     const card: AICardData = {
       cardType: 'financial_summary_card',
       title: 'ملخص الحركة المالية لهذا الشهر',
       amount: summary.netBalance,
-      formattedAmount: formatCurrency(summary.netBalance, 'YER'),
+      formattedAmount: formatCurrency(summary.netBalance, currency),
+      currency,
       sourceExplanation: `العمليات: ${summary.totalTransactions} | الحسابات النشطة: ${summary.activeAccountsCount}`,
     };
 

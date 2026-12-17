@@ -233,6 +233,9 @@ export class FinancialTransactionEngine {
       accountCurrency: account.currency,
       systemCurrency: freshSettings.currency,
     });
+    if (account.currency && activeCurrency !== account.currency) {
+      throw new Error(`[Financial Safety] لا يمكن تسجيل معاملة بعملة ${activeCurrency} على حساب عملته ${account.currency}`);
+    }
 
     const financialAmount = validateAndResolveFinancialAmount(dto.amount, dto.amountMinor, activeCurrency);
     const safeAmount = financialAmount.amount;
@@ -514,6 +517,11 @@ export class FinancialTransactionEngine {
         }
 
         for (const leg of validatedLegs) {
+          const legAccount = await transaction.table('accounts').get(leg.accountId) as Account | undefined;
+          if (!legAccount) throw new Error(`الحساب ${leg.accountId} غير موجود في القيد المزدوج`);
+          if (legAccount.currency && legAccount.currency !== currency) {
+            throw new Error(`[Financial Safety] عملة القيد ${currency} لا تطابق عملة الحساب ${legAccount.currency} (${leg.accountId})`);
+          }
           const id = 'trx_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8);
           const trxStatus = dto.status || 'posted';
           const trx: Transaction = {
@@ -646,6 +654,9 @@ export class FinancialTransactionEngine {
         accountCurrency: account.currency,
         systemCurrency: freshSettings.currency,
       });
+      if (account.currency && activeCurrency !== account.currency) {
+        throw new Error(`[Financial Safety] لا يمكن نقل/تعديل المعاملة بعملة ${activeCurrency} على حساب عملته ${account.currency}`);
+      }
 
       let financial;
       if (dto.amountMinor !== undefined || dto.amount !== undefined) {
@@ -885,10 +896,9 @@ export class FinancialTransactionEngine {
   async recalculateAllBalances(currency?: CurrencyCode): Promise<{ accountsUpdated: number }> {
     const systemCurrency = await settingsRepository.get<CurrencyCode>('currency', 'YER');
 
-    const activeCurrency = resolveRequiredCurrency({
-      transactionCurrency: currency,
-      systemCurrency,
-    });
+    // Recalculate each account in its own ledger currency. A global/system currency
+    // must never be applied to every account because that mixes minor-unit scales.
+    const fallbackCurrency = currency || systemCurrency;
     const allAccounts = await db.accounts.toArray();
     let count = 0;
 
@@ -897,7 +907,11 @@ export class FinancialTransactionEngine {
       const batch = allAccounts.slice(i, i + batchSize);
       await Promise.all(
         batch.map(async (acc) => {
-          await this.recalculateAccountBalance(acc.id, activeCurrency);
+          const accountCurrency = resolveRequiredCurrency({
+            accountCurrency: acc.currency,
+            systemCurrency: fallbackCurrency,
+          });
+          await this.recalculateAccountBalance(acc.id, accountCurrency);
         })
       );
       count += batch.length;
@@ -963,37 +977,44 @@ export class FinancialTransactionEngine {
    * Returns global transactions summary across all accounts.
    * Optimized: Uses pre-calculated account balances instead of scanning all transactions.
    */
-  async getGlobalSummary(currency?: CurrencyCode): Promise<TransactionSummary & { totalDebitMinor: number; totalCreditMinor: number; netBalanceMinor: number }> {
+  async getGlobalSummary(currency?: CurrencyCode): Promise<TransactionSummary & {
+    totalDebitMinor: number;
+    totalCreditMinor: number;
+    netBalanceMinor: number;
+    byCurrency: Partial<Record<CurrencyCode, { totalDebit: number; totalDebitMinor: number; totalCredit: number; totalCreditMinor: number; netBalance: number; netBalanceMinor: number; totalTransactions: number }>>;
+  }> {
     const allAccounts = await db.accounts.toArray();
-    
-    let totalDebitMinor = 0;
-    let totalCreditMinor = 0;
-    let totalTransactions = 0;
+    const systemCurrency = await settingsRepository.get<CurrencyCode>('currency', 'YER');
+    const { minorToDecimal } = await import('../money/converter');
+    const byCurrency: Partial<Record<CurrencyCode, { totalDebit: number; totalDebitMinor: number; totalCredit: number; totalCreditMinor: number; netBalance: number; netBalanceMinor: number; totalTransactions: number }>> = {};
 
     for (const acc of allAccounts) {
-      totalDebitMinor += acc.totalDebitMinor || 0;
-      totalCreditMinor += acc.totalCreditMinor || 0;
-      totalTransactions += acc.transactionCount || 0;
+      const accountCurrency = resolveRequiredCurrency({ accountCurrency: acc.currency, systemCurrency });
+      const group = byCurrency[accountCurrency] || {
+        totalDebitMinor: 0, totalCreditMinor: 0, netBalanceMinor: 0,
+        totalDebit: 0, totalCredit: 0, netBalance: 0, totalTransactions: 0,
+      };
+      group.totalDebitMinor += acc.totalDebitMinor || 0;
+      group.totalCreditMinor += acc.totalCreditMinor || 0;
+      group.netBalanceMinor = group.totalDebitMinor - group.totalCreditMinor;
+      group.totalTransactions += acc.transactionCount || 0;
+      group.totalDebit = minorToDecimal(group.totalDebitMinor, accountCurrency);
+      group.totalCredit = minorToDecimal(group.totalCreditMinor, accountCurrency);
+      group.netBalance = minorToDecimal(group.netBalanceMinor, accountCurrency);
+      byCurrency[accountCurrency] = group;
     }
 
-    const systemCurrency = await settingsRepository.get<CurrencyCode>('currency', 'YER');
-
-    const netBalanceMinor = totalDebitMinor - totalCreditMinor;
-    const activeCurrency = resolveRequiredCurrency({
-      transactionCurrency: currency,
-      systemCurrency,
-    });
-
-    const { minorToDecimal } = await import('../money/converter');
-
+    // Legacy scalar fields represent exactly one currency (requested or system default), never a cross-currency sum.
+    const activeCurrency = resolveRequiredCurrency({ transactionCurrency: currency, systemCurrency });
+    const selected = byCurrency[activeCurrency] || {
+      totalDebit: 0, totalDebitMinor: 0, totalCredit: 0, totalCreditMinor: 0,
+      netBalance: 0, netBalanceMinor: 0, totalTransactions: 0,
+    };
     return {
-      totalDebit: minorToDecimal(totalDebitMinor, activeCurrency),
-      totalDebitMinor,
-      totalCredit: minorToDecimal(totalCreditMinor, activeCurrency),
-      totalCreditMinor,
-      netBalance: minorToDecimal(netBalanceMinor, activeCurrency),
-      netBalanceMinor,
-      totalTransactions,
+      ...selected,
+      totalTransactions: allAccounts.reduce((sum, account) => sum + (account.transactionCount || 0), 0),
+      currency: activeCurrency,
+      byCurrency,
     };
   }
 

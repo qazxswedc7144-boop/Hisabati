@@ -46,9 +46,16 @@ export class FinancialHealthEngine {
     customAccounts?: Account[]
   ): Promise<FinancialHealthSummary> {
     const accounts = customAccounts ?? (await db.accounts.toArray());
-    
-    // [FIX]: Resolve active currency decimals to prevent 100x inflation/deflation in totals
-    const activeCurrency = await settingsRepository.get<CurrencyCode>('currency', 'YER') || 'YER';
+
+    // BI totals are scalar, so they must represent one currency only. Prefer the
+    // accounts' declared ledger currency over the system default; fail closed if
+    // the requested account set mixes currencies rather than summing unlike units.
+    const systemCurrency = (await settingsRepository.get<CurrencyCode>('currency', 'YER')) || 'YER';
+    const accountCurrencies = new Set(accounts.map(account => account.currency || systemCurrency));
+    if (accountCurrencies.size > 1) {
+      throw new Error('[Financial Safety] BI health summary cannot combine accounts with different currencies; request one currency at a time.');
+    }
+    const activeCurrency = accountCurrencies.values().next().value || systemCurrency;
     const decimals = getCurrencyDecimals(activeCurrency);
 
     // If we have custom transactions (e.g. from a filtered view or test), use them.
