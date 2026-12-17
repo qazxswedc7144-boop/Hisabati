@@ -176,7 +176,7 @@ export const ImmutableLedgerTestSuite = {
       );
       const persistedLegacyReversal = await db.transactions.get(legacyReversal.id);
       addResult(
-        21,
+        24,
         'REV-002/003: العكس يحافظ على قيمة السجل القديم وعلامة تمثيله دون إعادة تفسير',
         persistedLegacyReversal?.amount === 2.5 &&
           persistedLegacyReversal.amountMinor === 250 &&
