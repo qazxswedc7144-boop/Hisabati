@@ -16,7 +16,7 @@ export function isLegacyTwoDecimalRepresentation(
   currency: CurrencyCode | string
 ): boolean {
   if (!Number.isFinite(amount) || !Number.isFinite(amountMinor) || !Number.isSafeInteger(amountMinor)) return false;
-  if (getCurrencyDecimals(currency) !== 0 || Number.isInteger(amount)) return false;
+  try { if (getCurrencyDecimals(currency) !== 0 || Number.isInteger(amount)) return false; } catch { return false; }
   const legacyMinor = decimalToMinor(amount, 'SAR', 'HALF_UP');
   const canonicalMinor = decimalToMinor(amount, currency, 'HALF_UP');
   return amountMinor === legacyMinor && amountMinor !== canonicalMinor;
