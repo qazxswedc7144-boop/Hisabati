@@ -228,12 +228,33 @@ export class DualRepresentationTestSuite {
       await db.accounts.delete('rev002_acc');
     });
 
-    await run('REV-002-02', 'رفض الاستثناء القديم دون علامة وقبوله فقط للسجل المعلّم', async () => {
+    await run('REV-002-02', 'رفض الاستثناء القديم دون علامة وقبوله فقط للسجل المعلّم عبر مسار التحقق المالي', async () => {
       const { validateDualMoneyRepresentation } = await import('../money/validator');
+      const { validateAndResolveFinancialAmount } = await import('../money/financialSafety');
       if (validateDualMoneyRepresentation(10.5, 1050, 'YER').isValid) throw new Error('قُبل تمثيل YER القديم دون علامة');
       if (!validateDualMoneyRepresentation(10.5, 1050, 'YER', 'legacy-2dp').isValid) throw new Error('رُفض السجل القديم بعد تمييزه');
       if (validateDualMoneyRepresentation(10.5, 1050, 'JPY', undefined).isValid) throw new Error('قُبل تمثيل JPY القديم دون علامة');
       if (!validateDualMoneyRepresentation(10.5, 1050, 'JPY', 'legacy-2dp').isValid) throw new Error('لم يدعم التمييز الصريح لليـن الياباني');
+
+      const resolvedLegacy = validateAndResolveFinancialAmount(10.5, 1050, 'YER', 'legacy-2dp');
+      if (resolvedLegacy.amountMinor !== 1050 || resolvedLegacy.amount !== 10.5) {
+        throw new Error('مسار التحقق المالي لم يحافظ على قيم السجل القديم المعلّم');
+      }
+      let rejectedWithoutMarker = false;
+      try {
+        validateAndResolveFinancialAmount(10.5, 1050, 'YER');
+      } catch {
+        rejectedWithoutMarker = true;
+      }
+      if (!rejectedWithoutMarker) throw new Error('مسار التحقق المالي قبل تمثيلاً قديماً دون علامة');
+
+      let rejectedChangedLegacyPair = false;
+      try {
+        validateAndResolveFinancialAmount(11.5, 1150, 'YER');
+      } catch {
+        rejectedChangedLegacyPair = true;
+      }
+      if (!rejectedChangedLegacyPair) throw new Error('قُبل تمثيل مالي غير قياسي دون علامة السجل الأصلي');
     });
 
     // Test 8: Idempotency & Unique OperationId enforcement
