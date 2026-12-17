@@ -7,7 +7,7 @@ export class PendingSideEffectsWorker {
 
   /**
    * Process all pending side effects in chronological order.
-   * Retries up to 5 times. Deletes on success.
+   * Retries indefinitely with capped exponential backoff. Deletes only on success.
    */
   public async processPendingSideEffects(): Promise<number> {
     if (this.isProcessing) {
@@ -28,9 +28,9 @@ export class PendingSideEffectsWorker {
         .toArray();
 
       for (const item of pendingList) {
-        if ((item.retries || 0) >= 5) {
-          // Exceeded maximum retry attempts (5), discard to prevent poison pills
-          await db.pendingSideEffects.delete(item.id);
+        // A failed financial side effect is durable work, not disposable poison.
+        // Respect its retry schedule while retaining it until enqueue succeeds.
+        if (item.nextAttemptAt && Date.parse(item.nextAttemptAt) > Date.now()) {
           continue;
         }
 
@@ -38,7 +38,9 @@ export class PendingSideEffectsWorker {
           if (item.effectType === 'SYNC_ENQUEUE') {
             const operation = (item.payload?.action as 'CREATE' | 'UPDATE' | 'DELETE') || 'CREATE';
             const entityPayload = item.payload?.trx || item.payload?.account || item.payload;
-            const opId = entityPayload?.operationId || item.sourceId;
+            // Prefer the separately persisted idempotency key. Older payloads may
+            // only carry it inside the entity; sourceId is the final legacy fallback.
+            const opId = item.payload?.operationId || entityPayload?.operationId || item.sourceId;
 
             await syncEngine.enqueueMutation(
               item.sourceType,
@@ -53,15 +55,14 @@ export class PendingSideEffectsWorker {
           processedCount++;
         } catch (err: any) {
           const nextRetries = (item.retries || 0) + 1;
-          if (nextRetries >= 5) {
-            console.warn(`[PendingSideEffectsWorker] Max retries (5) reached for ${item.id}. Dropping.`);
-            await db.pendingSideEffects.delete(item.id);
-          } else {
-            await db.pendingSideEffects.update(item.id, {
-              retries: nextRetries,
-              lastError: err?.message || String(err),
-            });
-          }
+          // 1m, 2m, 4m... capped at 24h. Never discard the durable intent.
+          const delayMs = Math.min(60_000 * (2 ** Math.min(nextRetries - 1, 11)), 24 * 60 * 60 * 1000);
+          const nextAttemptAt = new Date(Date.now() + delayMs).toISOString();
+          await db.pendingSideEffects.update(item.id, {
+            retries: nextRetries,
+            lastError: err?.message || String(err),
+            nextAttemptAt,
+          });
         }
       }
 

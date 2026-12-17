@@ -3,6 +3,7 @@ import { db } from '../database/db';
 import { transactionEngine } from '../services/transactionEngine.service';
 import { accountService } from '../services/account.service';
 import { integrityService } from '../services/integrity.service';
+import { syncEngine } from '../services/syncEngine.service';
 
 export class FinancialCoreHardeningTestSuite {
   static async runAll(): Promise<{ total: number; passed: number; failed: number; results: any[] }> {
@@ -548,12 +549,12 @@ export class FinancialCoreHardeningTestSuite {
       }
     });
 
-    // 25. Post-Commit Side Effects Isolation (Sync/Audit failure does not rollback DB)
+    // 25. Post-Commit Side Effects Isolation: queue outage must persist a durable retry record.
     await test('25. Post-Commit Side Effects Isolation', async () => {
       const opId = 'op_post_process_' + Date.now();
-      // Monkey patch enqueueSyncMutation to throw an error
-      const originalEnqueue = (transactionEngine as any).enqueueSyncMutation;
-      (transactionEngine as any).enqueueSyncMutation = async () => {
+      const originalEnqueue = (syncEngine as any).enqueueMutation;
+      let fallbackId: string | undefined;
+      (syncEngine as any).enqueueMutation = async () => {
         throw new Error('Simulated Sync Network Failure');
       };
 
@@ -566,16 +567,22 @@ export class FinancialCoreHardeningTestSuite {
           date: '2026-01-01',
         });
 
-        // Verify transaction WAS created in DB despite sync failure
+        // The committed ledger entry must survive, and its sync intent must be recoverable.
         const dbTrx = await db.transactions.where('operationId').equals(opId).first();
-        if (!dbTrx) {
-          throw new Error('Test 25 failed: Financial transaction was lost due to sync side-effect failure');
+        if (!dbTrx || trx.id !== dbTrx.id) {
+          throw new Error('Test 25 failed: Financial transaction was lost or returned ID mismatched');
         }
-        if (trx.id !== dbTrx.id) {
-          throw new Error('Test 25 failed: Returned transaction ID mismatch');
-        }
+
+        const fallback = await db.pendingSideEffects.where('sourceId').equals(trx.id).first();
+        if (!fallback) throw new Error('Test 25 failed: Missing durable sync fallback');
+        fallbackId = fallback.id;
+        if (fallback.effectType !== 'SYNC_ENQUEUE') throw new Error('Test 25 failed: Unexpected fallback effect type');
+        if (fallback.payload?.action !== 'CREATE') throw new Error('Test 25 failed: Fallback action was not retained');
+        if (fallback.payload?.trx?.id !== trx.id) throw new Error('Test 25 failed: Fallback transaction payload was not retained');
+        if (fallback.payload?.operationId !== opId) throw new Error('Test 25 failed: Fallback operationId was not retained');
       } finally {
-        (transactionEngine as any).enqueueSyncMutation = originalEnqueue;
+        (syncEngine as any).enqueueMutation = originalEnqueue;
+        if (fallbackId) await db.pendingSideEffects.delete(fallbackId);
       }
     });
 

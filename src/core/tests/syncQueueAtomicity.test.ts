@@ -4,6 +4,8 @@ import { syncEngine } from '../services/syncEngine.service';
 import { googleDriveService } from '../services/googleDrive.service';
 import { tenantService } from '../services/TenantService';
 import { DATABASE_SCHEMA_VERSION } from '../database/schemaVersion';
+import { FinancialTransactionEngine } from '../services/transactionEngine.service';
+import { PendingSideEffectsWorker } from '../services/pendingSideEffects.worker';
 
 interface SyncQueueAtomicityResult {
   id: string;
@@ -98,6 +100,115 @@ export class SyncQueueAtomicityTestSuite {
         const operationIdIndex = db.syncQueue.schema.indexes.find(index => index.name === 'operationId');
         if (!operationIdIndex) throw new Error('syncQueue.operationId index is missing');
         if (operationIdIndex.unique) throw new Error('syncQueue.operationId must remain non-unique; no unique index was authorized in ROUND 2-E.2');
+      });
+
+      // T-S6: A failed sync enqueue must be preserved in the durable pending-side-effects outbox.
+      await runTest('T-S6', async () => {
+        const entityId = `${prefix}_fallback_transaction`;
+        const originalEnqueue = syncEngine.enqueueMutation;
+        const engine = new FinancialTransactionEngine();
+        try {
+          (syncEngine as any).enqueueMutation = async () => {
+            throw new Error('simulated sync queue failure');
+          };
+
+          await (engine as any).enqueueSyncMutation(
+            'transaction',
+            entityId,
+            'CREATE',
+            { marker: 'durable-fallback' },
+            `${prefix}_fallback_operation`
+          );
+
+          const fallback = await db.pendingSideEffects
+            .where('sourceId')
+            .equals(entityId)
+            .first();
+
+          if (!fallback) throw new Error('Expected a durable pending side effect after enqueue failure');
+          if (fallback.effectType !== 'SYNC_ENQUEUE') throw new Error('Unexpected fallback effect type');
+          if (fallback.lastError !== 'simulated sync queue failure') {
+            throw new Error(`Expected original enqueue error to be retained, got: ${fallback.lastError}`);
+          }
+          if (fallback.payload?.action !== 'CREATE') throw new Error('Fallback action was not retained');
+          if (fallback.payload?.trx?.marker !== 'durable-fallback') throw new Error('Fallback transaction payload was not retained');
+        } finally {
+          (syncEngine as any).enqueueMutation = originalEnqueue;
+          await db.pendingSideEffects.where('sourceId').equals(entityId).delete();
+        }
+      });
+
+      // T-S7: Repeated failures retain the durable side effect and schedule a retry.
+      await runTest('T-S7', async () => {
+        const id = `${prefix}_retry_forever`;
+        const originalEnqueue = syncEngine.enqueueMutation;
+        const worker = new PendingSideEffectsWorker();
+        await db.pendingSideEffects.put({
+          id,
+          sourceType: 'transaction',
+          sourceId: `${prefix}_retry_transaction`,
+          effectType: 'SYNC_ENQUEUE',
+          payload: { action: 'CREATE', trx: { id: `${prefix}_retry_transaction` }, operationId: `${prefix}_retry_op` },
+          createdAt: new Date().toISOString(),
+          retries: 5,
+          lastError: 'previous failure',
+        });
+        try {
+          (syncEngine as any).enqueueMutation = async () => {
+            throw new Error('still offline');
+          };
+          await worker.processPendingSideEffects();
+          const retained = await db.pendingSideEffects.get(id);
+          if (!retained) throw new Error('T-S7 failed: side effect was discarded after five retries');
+          if (retained.retries !== 6) throw new Error(`T-S7 failed: expected retry 6, got ${retained.retries}`);
+          if (retained.lastError !== 'still offline') throw new Error('T-S7 failed: latest error was not retained');
+          if (!retained.nextAttemptAt || Date.parse(retained.nextAttemptAt) <= Date.now()) {
+            throw new Error('T-S7 failed: next retry was not scheduled in the future');
+          }
+        } finally {
+          (syncEngine as any).enqueueMutation = originalEnqueue;
+          await db.pendingSideEffects.delete(id);
+        }
+      });
+
+      // T-S8: Recovery must use the separately persisted operationId when entity payload lacks it.
+      await runTest('T-S8', async () => {
+        const id = `${prefix}_explicit_operation_id`;
+        const sourceId = `${prefix}_explicit_operation_source`;
+        const expectedOperationId = `${prefix}_explicit_operation_key`;
+        const originalEnqueue = syncEngine.enqueueMutation;
+        let capturedOperationId: string | undefined;
+        await db.pendingSideEffects.put({
+          id,
+          sourceType: 'transaction',
+          sourceId,
+          effectType: 'SYNC_ENQUEUE',
+          payload: { action: 'CREATE', trx: { marker: 'payload-without-operation-id' }, operationId: expectedOperationId },
+          createdAt: new Date().toISOString(),
+          retries: 0,
+        });
+        try {
+          (syncEngine as any).enqueueMutation = async (
+            _entityType: string,
+            _entityId: string,
+            _operation: string,
+            _payload: unknown,
+            operationId: string
+          ) => {
+            capturedOperationId = operationId;
+          };
+          const processed = await new PendingSideEffectsWorker().processPendingSideEffects();
+          if (processed !== 1) throw new Error(`T-S8 failed: expected one recovered side effect, got ${processed}`);
+          if (capturedOperationId !== expectedOperationId) {
+            throw new Error(`T-S8 failed: expected persisted operationId ${expectedOperationId}, got ${capturedOperationId}`);
+          }
+          if (await db.pendingSideEffects.get(id)) {
+            throw new Error('T-S8 failed: successfully enqueued side effect was not removed');
+          }
+        } finally {
+          (syncEngine as any).enqueueMutation = originalEnqueue;
+          await db.pendingSideEffects.delete(id);
+        }
       });
 
       // T-S5: Pre-existing pending/processing rows are retained and no new row is added.
