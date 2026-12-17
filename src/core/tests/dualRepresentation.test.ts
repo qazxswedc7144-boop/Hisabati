@@ -257,6 +257,52 @@ export class DualRepresentationTestSuite {
       if (!rejectedChangedLegacyPair) throw new Error('قُبل تمثيل مالي غير قياسي دون علامة السجل الأصلي');
     });
 
+    await run('REV-002-03', 'تعديل السجل المرحّل يحافظ على العلامة للبيانات الوصفية فقط ويزيلها عند التغيير المالي', async () => {
+      const acc = await accountRepository.create({
+        name: 'حساب اختبار علامة الترحيل',
+        phone: '770000029',
+        category: 'customer',
+        currency: 'YER',
+      });
+      const id = 'rev002_update_legacy_' + Date.now();
+      const now = new Date().toISOString();
+      await db.transactions.put({
+        id,
+        accountId: acc.id,
+        type: 'debit',
+        amount: 10.5,
+        amountMinor: 1050,
+        currency: 'YER',
+        date: '2026-01-01',
+        status: 'draft',
+        moneyRepresentation: 'legacy-2dp',
+        createdAt: now,
+        updatedAt: now,
+      } as any);
+
+      const metadataOnly = await engine.updateTransaction(id, { note: 'تحديث وصف فقط' });
+      if (metadataOnly?.moneyRepresentation !== 'legacy-2dp') {
+        throw new Error('تحديث البيانات الوصفية أسقط علامة السجل المرحّل');
+      }
+
+      let rejectedEditedLegacyPair = false;
+      try {
+        await engine.updateTransaction(id, { amount: 11.5, amountMinor: 1150 });
+      } catch {
+        rejectedEditedLegacyPair = true;
+      }
+      if (!rejectedEditedLegacyPair) {
+        throw new Error('محرك المعاملات استخدم علامة السجل القديم لقبول مبلغ مالي تم تغييره');
+      }
+
+      const canonical = await engine.updateTransaction(id, { amount: 12, amountMinor: 12 });
+      if (canonical?.amount !== 12 || canonical.amountMinor !== 12 || canonical.moneyRepresentation !== undefined) {
+        throw new Error('لم يزل المحرك علامة الترحيل بعد اعتماد تمثيل مالي قياسي جديد');
+      }
+      await db.transactions.delete(id);
+      await db.accounts.delete(acc.id);
+    });
+
     // Test 8: Idempotency & Unique OperationId enforcement
     await run('DUAL-08', 'منع التكرار ومعرف العملية الفريد (Idempotency)', async () => {
       const acc = await accountRepository.create({
