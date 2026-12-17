@@ -194,14 +194,15 @@ export class BackupMigratorTestSuite {
       'ترحيل النسخ القديمة يحفظ إجماليات منفصلة لكل عملة',
       async () => {
         const legacy = createMockPayload({ backupSchemaVersion: 5, schemaVersion: 5 });
-        legacy.settings = [{ key: 'currency', value: 'YER' }];
+        const legacyTimestamp = legacy.metadata.createdAt;
+        legacy.settings = [{ id: 'currency', key: 'currency', value: 'YER', updatedAt: legacyTimestamp }] as any;
         legacy.accounts = [
-          { id: 'acc_legacy_yer', name: 'YER', currency: 'YER', currentBalance: 100 },
-          { id: 'acc_legacy_sar', name: 'SAR', currency: 'SAR', currentBalance: 1.25 },
+          { id: 'acc_legacy_yer', name: 'YER', currency: 'YER', currentBalance: 100, updatedAt: legacyTimestamp },
+          { id: 'acc_legacy_sar', name: 'SAR', currency: 'SAR', currentBalance: 1.25, updatedAt: legacyTimestamp },
         ] as any;
         legacy.transactions = [
-          { id: 'trx_legacy_yer', accountId: 'acc_legacy_yer', amount: 100, amountMinor: 100, type: 'debit', currency: 'YER', status: 'posted', date: '2026-01-01' },
-          { id: 'trx_legacy_sar', accountId: 'acc_legacy_sar', amount: 1.25, amountMinor: 125, type: 'debit', currency: 'SAR', status: 'posted', date: '2026-01-01' },
+          { id: 'trx_legacy_yer', accountId: 'acc_legacy_yer', amount: 100, amountMinor: 100, type: 'debit', currency: 'YER', status: 'posted', date: '2026-01-01', operationId: 'legacy-y-op', updatedAt: legacyTimestamp },
+          { id: 'trx_legacy_sar', accountId: 'acc_legacy_sar', amount: 1.25, amountMinor: 125, type: 'debit', currency: 'SAR', status: 'posted', date: '2026-01-01', operationId: 'legacy-sar-op', updatedAt: legacyTimestamp },
         ] as any;
 
         const { calculateLegacyBackupPayloadHash, verifyBackupIntegrityHash } = await import('../utils/crypto');
