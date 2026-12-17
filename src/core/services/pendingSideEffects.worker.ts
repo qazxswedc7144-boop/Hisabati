@@ -54,7 +54,7 @@ export class PendingSideEffectsWorker {
         } catch (err: any) {
           const nextRetries = (item.retries || 0) + 1;
           // 1m, 2m, 4m... capped at 24h. Never discard the durable intent.
-          const delayMs = Math.min(60_000 * (2 ** Math.min(nextRetries - 1, 10)), 24 * 60 * 60 * 1000);
+          const delayMs = Math.min(60_000 * (2 ** Math.min(nextRetries - 1, 11)), 24 * 60 * 60 * 1000);
           const nextAttemptAt = new Date(Date.now() + delayMs).toISOString();
           await db.pendingSideEffects.update(item.id, {
             retries: nextRetries,
