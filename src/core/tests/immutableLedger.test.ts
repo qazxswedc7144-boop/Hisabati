@@ -180,6 +180,8 @@ export const ImmutableLedgerTestSuite = {
       addResult(21, 'REV-003: فشل سجل التدقيق يتراجع ذرياً دون قيد عكسي أو تغيير رصيد', atomicRejected &&
         atomicSourceAfter?.status === 'posted' && !atomicSourceAfter.reversalTransactionId &&
         atomicReversalCount === 0 && atomicBalanceAfter === atomicBalanceBefore);
+      await db.transactions.delete(atomicSource.id);
+      await transactionEngine.recalculateAccountBalance(testAccountId, 'YER');
 
       // K. Failure during postTransaction -> Rollback
       const rollbackTrxId = 'trx_rollback_' + Date.now();
