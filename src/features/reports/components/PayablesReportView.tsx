@@ -38,6 +38,7 @@ export const PayablesReportView: React.FC = () => {
   const [sortBy, setSortBy] = useState<'balance' | 'name'>('balance');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [report, setReport] = useState<PayablesReport | null>(null);
+  const displayCurrency = report?.currency || currency;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,7 +48,7 @@ export const PayablesReportView: React.FC = () => {
   const handleExportExcel = async () => {
     if (!report) return;
     try {
-      const blob = await excelGenerator.generatePayablesExcel(report, currency);
+      const blob = await excelGenerator.generatePayablesExcel(report, displayCurrency);
       const filename = `الديون_عليك_${new Date().toISOString().split('T')[0]}.xlsx`;
       excelGenerator.downloadBlob(blob, filename);
       showToast('تم تصدير تقرير الديون بصيغة Excel بنجاح', 'success');
@@ -348,11 +349,11 @@ export const PayablesReportView: React.FC = () => {
                 )}
               </div>
               <div className="text-2xl sm:text-3xl font-black text-rose-700 dark:text-rose-300 tabular-nums font-mono">
-                -{formatCurrency(report.totalAmount, currency)}
+                -{formatCurrency(report.totalAmount, displayCurrency)}
               </div>
               {hasActiveFilters && report.overallTotalAmount !== undefined && report.overallTotalAmount !== report.totalAmount && (
                 <div className="text-[11px] font-semibold text-rose-600/90 dark:text-rose-400/90 mt-1">
-                  إجمالي كل الالتزامات: -{formatCurrency(report.overallTotalAmount, currency)}
+                  إجمالي كل الالتزامات: -{formatCurrency(report.overallTotalAmount, displayCurrency)}
                 </div>
               )}
             </div>
@@ -425,7 +426,7 @@ export const PayablesReportView: React.FC = () => {
                     {/* Financial Magnitude & Share */}
                     <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
                       <div className="text-base font-black font-mono text-rose-600 dark:text-rose-400 tabular-nums">
-                        -{formatCurrency(item.balance, currency)}
+                        -{formatCurrency(item.balance, displayCurrency)}
                       </div>
                       <span className="text-[11px] font-bold font-mono text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800/80 px-2 py-0.5 rounded-full">
                         الحصة: {item.sharePercentage}%
@@ -497,7 +498,7 @@ export const PayablesReportView: React.FC = () => {
                             {item.account.phone || '—'}
                           </td>
                           <td className="py-3 px-4 font-extrabold font-mono text-rose-600 dark:text-rose-400 tabular-nums">
-                            -{formatCurrency(item.balance, currency)}
+                            -{formatCurrency(item.balance, displayCurrency)}
                           </td>
                           <td className="py-3 px-4 text-center">
                             <div className="inline-flex flex-col items-center gap-1 w-20">
