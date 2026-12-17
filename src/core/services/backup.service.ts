@@ -81,7 +81,7 @@ export class BackupService {
 
     for (const trx of transactions) {
       const status = trx.status || 'posted';
-      if (status !== 'posted') continue;
+      if (status !== 'posted' && !(status === 'reversed' && trx.reversalTransactionId)) continue;
 
       const trxCurrency = (trx.currency as any) || defaultCurrency;
       const amountUnits = trx.amountMinor !== undefined && isValidMinorUnit(trx.amountMinor)
