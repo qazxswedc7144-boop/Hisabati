@@ -35,10 +35,14 @@ export class FinancialRiskDetector {
     customTransactions?: Transaction[],
     customAccounts?: Account[]
   ): Promise<FinancialRiskAlert[]> {
-    const activeCurrency = await settingsRepository.get<CurrencyCode>('currency', 'YER') || 'YER';
-    const decimals = getCurrencyDecimals(activeCurrency);
-
     const accounts = customAccounts ?? (await db.accounts.toArray());
+    const accountCurrencies = new Set(accounts.map(account => account.currency).filter(Boolean));
+    if (accountCurrencies.size > 1) {
+      throw new Error('[Financial Safety] Risk detection cannot combine accounts with different currencies; analyze one currency at a time.');
+    }
+    const activeCurrency = (accountCurrencies.values().next().value as CurrencyCode | undefined)
+      || await settingsRepository.get<CurrencyCode>('currency', 'YER') || 'YER';
+    const decimals = getCurrencyDecimals(activeCurrency);
     
     let transactions: Transaction[];
     if (customTransactions) {
