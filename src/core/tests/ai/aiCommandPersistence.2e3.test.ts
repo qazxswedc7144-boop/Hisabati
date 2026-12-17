@@ -252,7 +252,7 @@ export class AICommandPersistence2E3TestSuite {
           if (!preservedCurrency || preservedCurrency.value !== 'SAR') {
             throw new Error('Migration did not preserve unrelated v12 settings data');
           }
-          if (upgradedDb.verno !== 13) throw new Error(`Expected schema v13, got v${upgradedDb.verno}`);
+          if (upgradedDb.verno !== 14) throw new Error(`Expected schema v14, got v${upgradedDb.verno}`);
           if (!migrated) throw new Error('Legacy command was not migrated into aiCommands');
           if (migrated.status !== 'PENDING') throw new Error(`Expected migrated PENDING, got ${migrated.status}`);
           if (migrated.operationId !== legacyCommand.operationId) throw new Error('Migration lost operationId');
