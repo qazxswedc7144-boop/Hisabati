@@ -160,6 +160,27 @@ export const ImmutableLedgerTestSuite = {
       } catch { viewerDenied = true; }
       addResult(20, 'REV-003: رفض العكس دون صلاحيات الإنشاء والتحديث', viewerDenied);
 
+      // REV-003: Audit failure must roll back source status, reversal row, and balance atomically.
+      const atomicSource = await transactionEngine.createTransaction({
+        accountId: testAccountId, type: 'debit', amount: 75, status: 'posted',
+        date: '2026-01-02', operationId: 'rev003_atomic_source_' + Date.now(),
+      });
+      const atomicBalanceBefore = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
+      const { financialAuditService } = await import('../services/financialAudit.service');
+      const originalAuditLogger = financialAuditService.logFinancialEvent.bind(financialAuditService);
+      let atomicRejected = false;
+      (financialAuditService as any).logFinancialEvent = async () => { throw new Error('REV003_FORCED_AUDIT_FAILURE'); };
+      try {
+        await transactionEngine.reverseTransaction(atomicSource.id, 'اختبار التراجع الذري', reverseActor);
+      } catch { atomicRejected = true; }
+      finally { (financialAuditService as any).logFinancialEvent = originalAuditLogger; }
+      const atomicSourceAfter = await db.transactions.get(atomicSource.id);
+      const atomicReversalCount = await db.transactions.filter(t => t.reversalOfTransactionId === atomicSource.id).count();
+      const atomicBalanceAfter = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
+      addResult(21, 'REV-003: فشل سجل التدقيق يتراجع ذرياً دون قيد عكسي أو تغيير رصيد', atomicRejected &&
+        atomicSourceAfter?.status === 'posted' && !atomicSourceAfter.reversalTransactionId &&
+        atomicReversalCount === 0 && atomicBalanceAfter === atomicBalanceBefore);
+
       // K. Failure during postTransaction -> Rollback
       const rollbackTrxId = 'trx_rollback_' + Date.now();
       await db.transactions.add({
@@ -274,7 +295,7 @@ export const ImmutableLedgerTestSuite = {
       const trxs = await db.transactions.where('accountId').equals(testAccountId).toArray();
       const calculated = trxs.reduce((sum, t) => {
         const status = t.status || 'posted';
-        if (status !== 'posted') return sum;
+        if (status !== 'posted' && !(status === 'reversed' && t.reversalTransactionId)) return sum;
         const amt = t.amountMinor || 0;
         return sum + (t.type === 'debit' ? amt : -amt);
       }, 0);
