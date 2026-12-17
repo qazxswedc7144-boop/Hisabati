@@ -163,6 +163,32 @@ export class FinancialIntegrationTestSuite {
       if (sarSummary.totalDebitMinor - beforeSar.totalDebitMinor !== 125) {
         throw new Error('تحديد عملة SAR لم يرجع إجمالي SAR فقط');
       }
+      await db.transactions.where('accountId').equals(yer.id).delete();
+      await db.transactions.where('accountId').equals(sar.id).delete();
+      await db.accounts.bulkDelete([yer.id, sar.id]);
+    });
+
+    // REV-001: Scalar report endpoints must refuse multi-currency aggregation.
+    await run('REV-001-03', 'رفض تقارير المؤسسة جمع أرصدة YER وSAR في رقم واحد', async () => {
+      const yer = await accountRepository.create({ name: 'تقرير YER', phone: '771001003', currency: 'YER' });
+      const sar = await accountRepository.create({ name: 'تقرير SAR', phone: '771001004', currency: 'SAR' });
+      let summaryRejected = false;
+      let receivablesRejected = false;
+      try {
+        await reportService.getFinancialSummary();
+      } catch (error: any) {
+        summaryRejected = String(error?.message || error).includes('different currencies');
+      }
+      try {
+        await reportService.getReceivablesReport();
+      } catch (error: any) {
+        receivablesRejected = String(error?.message || error).includes('different currencies');
+      } finally {
+        await db.accounts.bulkDelete([yer.id, sar.id]);
+      }
+      if (!summaryRejected || !receivablesRejected) {
+        throw new Error('A global report produced scalar totals for a mixed-currency account set');
+      }
     });
 
     // REV-001: Account statements must reject mixed-currency ledger rows.
