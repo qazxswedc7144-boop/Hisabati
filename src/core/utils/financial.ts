@@ -80,8 +80,13 @@ export function computeAccountMetricsFromTransactions(
   for (const trx of transactions) {
     // Phase 2 Fix: Only POSTED transactions (and legacy without status) affect the balance.
     // DRAFT and REVERSED are excluded from financial totals.
-    const status = trx.status || 'posted'; 
+    const status = trx.status || 'posted';
     if (status !== 'posted') continue;
+
+    const transactionCurrency = trx.currency || activeCurrency;
+    if (transactionCurrency !== activeCurrency) {
+      throw new Error(`[Financial Safety] Currency mismatch in account ledger: expected ${activeCurrency}, received ${transactionCurrency} (transaction ${trx.id})`);
+    }
 
     postedCount++;
     let amountUnits: number;
@@ -163,6 +168,11 @@ export function computeStatementRunningBalances(
         minor: runningUnits,
       });
       continue;
+    }
+
+    const transactionCurrency = trx.currency || activeCurrency;
+    if (transactionCurrency !== activeCurrency) {
+      throw new Error(`[Financial Safety] Currency mismatch in account statement: expected ${activeCurrency}, received ${transactionCurrency} (transaction ${trx.id})`);
     }
 
     let units: number;
