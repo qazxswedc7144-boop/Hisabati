@@ -147,6 +147,13 @@ export class FinancialIntegrationTestSuite {
         ], 'YER');
       } catch { rejected = true; }
       if (!rejected) throw new Error('لم يتم رفض سجل حساب يحتوي على عملتين مختلفتين');
+
+      const yerAccount = await accountRepository.create({ name: 'حساب منع خلط العملة', phone: '771001003', currency: 'YER' });
+      let writeRejected = false;
+      try {
+        await engine.createTransaction({ accountId: yerAccount.id, type: 'debit', amount: 1.25, currency: 'SAR', date: '2026-12-03' });
+      } catch { writeRejected = true; }
+      if (!writeRejected) throw new Error('تم قبول معاملة SAR على حساب عملته YER');
     });
 
     // FIN-04: Multi-Currency Dual Representation Consistency
