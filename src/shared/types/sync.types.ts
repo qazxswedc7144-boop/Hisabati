@@ -158,6 +158,8 @@ export interface PendingSideEffect {
   createdAt: string;
   retries: number;
   lastError?: string;
+  /** Earliest time this durable side effect may be retried. */
+  nextAttemptAt?: string;
 }
 
 export interface CloudSyncStatePayload {
