@@ -69,16 +69,20 @@ const resolveReportDecimals = async (
   options?: { transactions?: Transaction[]; accounts?: Account[]; hasFractions?: boolean }
 ): Promise<{ currency: CurrencyCode; decimals: number }> => {
   // Scalar report fields cannot safely combine different ledger currencies.
+  const systemCurrency = (await settingsRepository.get<CurrencyCode>('currency', 'YER')) || 'YER';
+  const accountCurrencyById = new Map(
+    (options?.accounts || []).map(account => [account.id, account.currency || systemCurrency])
+  );
   const currencies = new Set<CurrencyCode>([
-    ...((options?.accounts || []).map(account => account.currency).filter(Boolean) as CurrencyCode[]),
-    ...((options?.transactions || []).map(transaction => transaction.currency).filter(Boolean) as CurrencyCode[]),
+    ...(options?.accounts || []).map(account => account.currency || systemCurrency),
+    ...(options?.transactions || []).map(transaction =>
+      transaction.currency || accountCurrencyById.get(transaction.accountId) || systemCurrency
+    ),
   ]);
   if (currencies.size > 1) {
     throw new Error('[Financial Safety] Reports cannot combine accounts or transactions with different currencies; select one currency at a time.');
   }
-  const activeCurrency = currencies.values().next().value
-    || (await settingsRepository.get<CurrencyCode>('currency', 'YER'))
-    || 'YER';
+  const activeCurrency = currencies.values().next().value || systemCurrency;
   const currencyDecimals = getCurrencyDecimals(activeCurrency);
   const hasFractions = Boolean(
     options?.hasFractions ||
