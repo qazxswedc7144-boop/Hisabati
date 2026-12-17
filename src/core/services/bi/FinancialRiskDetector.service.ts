@@ -83,7 +83,7 @@ export class FinancialRiskDetector {
         let balanceMinor = acc.currentBalanceMinor || 0;
         if (customTransactions) {
           const accTxs = txByAccount.get(acc.id) || [];
-          balanceMinor = computeAccountMetricsFromTransactions(accTxs).currentBalanceMinor;
+          balanceMinor = computeAccountMetricsFromTransactions(accTxs, acc.currency || activeCurrency).currentBalanceMinor;
         }
 
         if (balanceMinor > 0) {
