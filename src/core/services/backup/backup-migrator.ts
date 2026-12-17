@@ -236,7 +236,7 @@ export function migrateBackupV5ToV6(payload: unknown): BackupPayload {
         totalDebitSum: 0,
         totalCreditSum: 0,
       };
-      if (status === 'posted') {
+      if (status === 'posted' || (status === 'reversed' && t.reversalTransactionId)) {
         if (t.type === 'debit') group.totalDebitMinor += minor;
         else if (t.type === 'credit') group.totalCreditMinor += minor;
       }
