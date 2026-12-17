@@ -33,7 +33,7 @@ export class AITools {
     totalCredit: number;
     netBalance: number;
     totalTransactions: number;
-    currency?: string;
+    currency?: CurrencyCode;
   }> {
     return await transactionEngine.getGlobalSummary();
   }
