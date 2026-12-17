@@ -246,7 +246,7 @@ export class ReportService {
     for (const trx of allTransactions) {
       // Phase 2 Fix: Only POSTED transactions (and legacy) affect financial reports
       const status = trx.status || 'posted';
-      if (status !== 'posted') continue;
+      if (status !== 'posted' && !(status === 'reversed' && trx.reversalTransactionId)) continue;
 
       const trxAmountMinor = getTrxAmountMinor(trx);
 
@@ -360,7 +360,7 @@ export class ReportService {
     ]);
 
     // Phase 2 Fix: Filter for POSTED transactions only for financial summary
-    const periodTransactions = allPeriodTransactions.filter(trx => (trx.status || 'posted') === 'posted');
+    const periodTransactions = allPeriodTransactions.filter(trx => (trx.status || 'posted') === 'posted' || (trx.status === 'reversed' && Boolean(trx.reversalTransactionId)));
 
     const { decimals } = await resolveReportDecimals({ transactions: periodTransactions });
 
