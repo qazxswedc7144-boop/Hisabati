@@ -26,6 +26,8 @@ export interface Transaction {
   reversedBy?: string;
   reversalOfTransactionId?: string;
   correctedByTransactionId?: string;
+  /** Explicit provenance marker for rows migrated from the historical 2-decimal zero-decimal-currency representation. */
+  moneyRepresentation?: 'legacy-2dp';
 
   // Optional populated fields for UI convenience
   accountName?: string;
