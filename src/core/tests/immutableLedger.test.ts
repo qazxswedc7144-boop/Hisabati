@@ -142,13 +142,18 @@ export const ImmutableLedgerTestSuite = {
       const reversingEntry = await transactionEngine.reverseTransaction(reverseSource.id, 'تصحيح قيد تجريبي', reverseActor);
       const sourceAfterReverse = await db.transactions.get(reverseSource.id);
       const afterReverse = await db.accounts.get(testAccountId);
-      addResult(18, 'REV-003: إنشاء قيد معاكس مرتبط يحافظ على الأصل ويعيد صافي الرصيد', Boolean(
+      const reversalInvariant = Boolean(
         sourceAfterReverse?.status === 'reversed' &&
         sourceAfterReverse.reversalTransactionId === reversingEntry.id &&
         reversingEntry.reversalOfTransactionId === reverseSource.id &&
         reversingEntry.type === 'credit' && reversingEntry.status === 'posted' &&
         afterReverse?.currentBalanceMinor === beforeReverse
-      ));
+      );
+      addResult(18, 'REV-003: إنشاء قيد معاكس مرتبط يحافظ على الأصل ويعيد صافي الرصيد', reversalInvariant,
+        JSON.stringify({ sourceStatus: sourceAfterReverse?.status, sourceLink: sourceAfterReverse?.reversalTransactionId,
+          reversalId: reversingEntry.id, reversalLink: reversingEntry.reversalOfTransactionId,
+          reversalType: reversingEntry.type, reversalStatus: reversingEntry.status,
+          balanceBefore: beforeReverse, balanceAfter: afterReverse?.currentBalanceMinor }));
 
       const repeatedReversal = await transactionEngine.reverseTransaction(reverseSource.id, 'طلب مكرر', reverseActor);
       const reversalCount = await db.transactions.filter(t => t.reversalOfTransactionId === reverseSource.id).count();
