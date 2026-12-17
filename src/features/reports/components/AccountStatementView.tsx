@@ -154,6 +154,8 @@ export const AccountStatementView: React.FC<AccountStatementViewProps> = ({
     );
   }, [accounts, selectedAccountId]);
 
+  const displayCurrency = selectedAccount?.currency || currency;
+
   const normalizedAccountSearch = normalizeSearchText(accountSearch);
   const hasAccountSearch = normalizedAccountSearch.length > 0;
 
@@ -314,7 +316,7 @@ export const AccountStatementView: React.FC<AccountStatementViewProps> = ({
   const handlePrint = useCallback(() => {
     if (!statement) return;
     setIsMenuOpen(false);
-    pdfGenerator.printStatement(statement, currency);
+    pdfGenerator.printStatement(statement, displayCurrency);
   }, [statement, currency]);
 
   const handleExportExcel = useCallback(async () => {
@@ -801,7 +803,7 @@ export const AccountStatementView: React.FC<AccountStatementViewProps> = ({
                   statement.closingBalance
                 )}`}
               >
-                {formatCurrency(Math.abs(statement.closingBalance), currency)}
+                {formatCurrency(Math.abs(statement.closingBalance), displayCurrency)}
                 <span className="ms-1.5 text-xs font-bold text-slate-500 dark:text-slate-400">
                   {balanceLabel(statement.closingBalance)}
                 </span>
@@ -1031,28 +1033,28 @@ const SummaryCards: React.FC<{
   <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
     <SummaryCard
       title="الرصيد الافتتاحي"
-      value={formatCurrency(Math.abs(statement.openingBalance), currency)}
+      value={formatCurrency(Math.abs(statement.openingBalance), displayCurrency)}
       suffix={balanceLabel(statement.openingBalance)}
       tone={balanceTone(statement.openingBalance)}
     />
 
     <SummaryCard
       title="إجمالي لك (+)"
-      value={`+${formatCurrency(statement.totalPeriodDebit, currency)}`}
+      value={`+${formatCurrency(statement.totalPeriodDebit, displayCurrency)}`}
       tone="text-emerald-700 dark:text-emerald-300"
       className="bg-emerald-50/70 dark:bg-emerald-950/30"
     />
 
     <SummaryCard
       title="إجمالي عليك (-)"
-      value={`-${formatCurrency(statement.totalPeriodCredit, currency)}`}
+      value={`-${formatCurrency(statement.totalPeriodCredit, displayCurrency)}`}
       tone="text-rose-700 dark:text-rose-300"
       className="bg-rose-50/70 dark:bg-rose-950/30"
     />
 
     <SummaryCard
       title="الرصيد الختامي"
-      value={formatCurrency(Math.abs(statement.closingBalance), currency)}
+      value={formatCurrency(Math.abs(statement.closingBalance), displayCurrency)}
       suffix={balanceLabel(statement.closingBalance)}
       tone={balanceTone(statement.closingBalance)}
       className={
@@ -1147,12 +1149,12 @@ const TransactionCard: React.FC<{
             }`}
           >
             {isDebit
-              ? `+${formatCurrency(transaction.debitAmount, currency)}`
-              : `-${formatCurrency(transaction.creditAmount, currency)}`}
+              ? `+${formatCurrency(transaction.debitAmount, displayCurrency)}`
+              : `-${formatCurrency(transaction.creditAmount, displayCurrency)}`}
           </div>
 
           <div className="mt-1 text-[10px] font-bold text-slate-400">
-            رصيد: {formatCurrency(Math.abs(transaction.runningBalance), currency)}
+            رصيد: {formatCurrency(Math.abs(transaction.runningBalance), displayCurrency)}
             <span className="ms-1">{balanceLabel(transaction.runningBalance)}</span>
           </div>
         </div>
@@ -1211,19 +1213,19 @@ const TransactionTableRow: React.FC<{
 
       <td className="px-3.5 py-2.5 font-mono font-black tabular-nums text-emerald-600 dark:text-emerald-400">
         {isDebit
-          ? `+${formatCurrency(transaction.debitAmount, currency)}`
+          ? `+${formatCurrency(transaction.debitAmount, displayCurrency)}`
           : '—'}
       </td>
 
       <td className="px-3.5 py-2.5 font-mono font-black tabular-nums text-rose-600 dark:text-rose-400">
         {!isDebit
-          ? `-${formatCurrency(transaction.creditAmount, currency)}`
+          ? `-${formatCurrency(transaction.creditAmount, displayCurrency)}`
           : '—'}
       </td>
 
       <td className="whitespace-nowrap px-3.5 py-2.5 font-mono font-black tabular-nums">
         <span className={balanceTone(transaction.runningBalance)}>
-          {formatCurrency(Math.abs(transaction.runningBalance), currency)}
+          {formatCurrency(Math.abs(transaction.runningBalance), displayCurrency)}
         </span>
         <span className="ms-1 text-[10px] font-normal text-slate-400">
           {balanceLabel(transaction.runningBalance)}
