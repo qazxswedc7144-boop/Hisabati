@@ -282,7 +282,7 @@ export class MoneyTestSuite {
       // 1. Dexie versions inspection
       const version = (db as any).verno;
       if (version !== 13) {
-        throw new Error(`Dexie version must be exactly 13, found ${version}`);
+        throw new Error(`Dexie version must be exactly 14, found ${version}`);
       }
 
       // 2. Constants checks
