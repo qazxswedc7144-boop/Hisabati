@@ -640,6 +640,8 @@ export class FinancialTransactionEngine {
       if (!isValidMinorUnit(amountMinor) || amountMinor <= 0) {
         throw new Error('مبلغ القيد الأصلي غير صالح ولا يمكن عكسه بأمان');
       }
+      // Verify the original decimal/minor pair before creating a mirror; legacy exceptions require the row marker.
+      assertDualMoneyRepresentation(source.amount, amountMinor, currency, source.moneyRepresentation);
       const reversalId = `trx_reverse_${id}`;
       const reversalRecord: Transaction = {
         id: reversalId,
