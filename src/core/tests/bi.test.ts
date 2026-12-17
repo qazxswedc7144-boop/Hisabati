@@ -65,6 +65,7 @@ export async function runBITests(): Promise<BITestSuiteSummary> {
     name,
     phone: '770000000',
     category: 'customer',
+    currency: 'SAR',
     currentBalance: 0,
     totalDebit: 0,
     totalCredit: 0,
