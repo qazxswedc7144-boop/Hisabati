@@ -1,6 +1,7 @@
 import { CurrencyCode, MinorUnit } from '@/shared/types';
 import { getCurrencyDecimals } from './currency';
 import { minorToDecimal, decimalToMinor } from './converter';
+import { isLegacyTwoDecimalRepresentation, LEGACY_MONEY_REPRESENTATION } from './legacyMoneyMigration';
 
 export interface DualMoneyValidationResult {
   isValid: boolean;
@@ -19,7 +20,8 @@ export interface DualMoneyValidationResult {
 export function validateDualMoneyRepresentation(
   amount: number,
   amountMinor: number,
-  currency: CurrencyCode | string = 'YER'
+  currency: CurrencyCode | string = 'YER',
+  representation?: 'legacy-2dp'
 ): DualMoneyValidationResult {
   // 1. Check NaN
   if (Number.isNaN(amount) || Number.isNaN(amountMinor)) {
@@ -104,17 +106,9 @@ export function validateDualMoneyRepresentation(
     };
   }
 
-  // If currency has 0 decimals (like YER) but amount has decimal fractions (legacy 2-decimal representation)
-  if (decimals === 0 && amount % 1 !== 0) {
-    const expectedMinor2Dec = decimalToMinor(amount, 'SAR', 'HALF_UP');
-    if (amountMinor === expectedMinor2Dec) {
-      return {
-        isValid: true,
-        expectedMinor: expectedMinor2Dec,
-        receivedMinor: amountMinor,
-        currency,
-      };
-    }
+  // Historical scale compatibility is accepted only after the v14 migration marked the exact row.
+  if (representation === LEGACY_MONEY_REPRESENTATION && isLegacyTwoDecimalRepresentation(amount, amountMinor, currency)) {
+    return { isValid: true, expectedMinor: amountMinor, receivedMinor: amountMinor, currency };
   }
 
   return {
@@ -132,9 +126,10 @@ export function validateDualMoneyRepresentation(
 export function assertDualMoneyRepresentation(
   amount: number,
   amountMinor: number,
-  currency: CurrencyCode | string = 'YER'
+  currency: CurrencyCode | string = 'YER',
+  representation?: 'legacy-2dp'
 ): void {
-  const result = validateDualMoneyRepresentation(amount, amountMinor, currency);
+  const result = validateDualMoneyRepresentation(amount, amountMinor, currency, representation);
   if (!result.isValid) {
     throw new Error(result.error || '[Financial Safety] Dual money representation validation failed');
   }
