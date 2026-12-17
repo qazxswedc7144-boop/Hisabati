@@ -142,6 +142,15 @@ export class FinancialIntegrationTestSuite {
       if (backupAfter.metadata.totalDebitMinor! - backupBefore.metadata.totalDebitMinor! !== 100) {
         throw new Error('Legacy backup scalar totalDebitMinor must represent the default YER currency only');
       }
+      const tamperedBackup = structuredClone(backupAfter);
+      if (!tamperedBackup.metadata.totalsByCurrency?.YER) {
+        throw new Error('Backup metadata omitted the YER currency totals');
+      }
+      tamperedBackup.metadata.totalsByCurrency.YER.totalDebitMinor += 1;
+      const tamperedValidation = await backupService.validateBackupPayload(tamperedBackup);
+      if (tamperedValidation.isValid) {
+        throw new Error('Backup integrity hash did not detect tampering with totalsByCurrency');
+      }
       const summary = await engine.getGlobalSummary();
       const yerDelta = (summary.byCurrency?.YER?.totalDebitMinor || 0) - (beforeYer.byCurrency?.YER?.totalDebitMinor || 0);
       const sarDelta = (summary.byCurrency?.SAR?.totalDebitMinor || 0) - (beforeSar.byCurrency?.SAR?.totalDebitMinor || 0);
