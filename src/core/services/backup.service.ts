@@ -75,7 +75,7 @@ export class BackupService {
     const debts = await db.debts.toArray(); // [1.6 T-A]
 
     // Compute backup totals independently per currency. Never add minor units
-    // from unlike currencies; the legacy scalar fields represent system currency only.
+    // from unlike currencies; scalar fields in newly generated backups represent system currency only.
     const defaultCurrency = (settings.find(s => s.key === 'currency')?.value || 'YER') as CurrencyCode;
     const totalsByCurrency: Partial<Record<CurrencyCode, {
       totalDebitMinor: number;
