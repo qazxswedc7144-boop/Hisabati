@@ -8,6 +8,7 @@ import { fromMinorUnits } from '@/core/utils/financial';
 import { formatCurrency } from '@/core/utils/formatters';
 import {
   Account,
+  CurrencyCode,
   AccountStatementReport,
   FinancialSummaryReport,
   PayablesReport,
@@ -85,7 +86,7 @@ export class AIResponseService {
     totalCredit: number;
     netBalance: number;
     totalTransactions: number;
-    currency?: string;
+    currency?: CurrencyCode;
   }): AIResponse {
     const currency = summary.currency || 'YER';
     const formattedNet = formatCurrency(Math.abs(summary.netBalance), currency);
