@@ -120,7 +120,7 @@ export class FinancialRiskDetector {
       
       if (customTransactions) {
         const accTxs = txByAccount.get(acc.id) || [];
-        const metrics = computeAccountMetricsFromTransactions(accTxs);
+        const metrics = computeAccountMetricsFromTransactions(accTxs, acc.currency || activeCurrency);
         balanceMinor = metrics.currentBalanceMinor;
         lastActivityDate = metrics.lastTransactionDate;
       }
