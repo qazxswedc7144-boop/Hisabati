@@ -50,12 +50,12 @@ export class FinancialHealthEngine {
     // BI totals are scalar, so they must represent one currency only. Prefer the
     // accounts' declared ledger currency over the system default; fail closed if
     // the requested account set mixes currencies rather than summing unlike units.
-    const accountCurrencies = new Set(accounts.map(account => account.currency).filter(Boolean));
+    const systemCurrency = (await settingsRepository.get<CurrencyCode>('currency', 'YER')) || 'YER';
+    const accountCurrencies = new Set(accounts.map(account => account.currency || systemCurrency));
     if (accountCurrencies.size > 1) {
       throw new Error('[Financial Safety] BI health summary cannot combine accounts with different currencies; request one currency at a time.');
     }
-    const activeCurrency = (accountCurrencies.values().next().value as CurrencyCode | undefined)
-      || await settingsRepository.get<CurrencyCode>('currency', 'YER') || 'YER';
+    const activeCurrency = accountCurrencies.values().next().value || systemCurrency;
     const decimals = getCurrencyDecimals(activeCurrency);
 
     // If we have custom transactions (e.g. from a filtered view or test), use them.
