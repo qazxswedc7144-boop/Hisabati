@@ -38,7 +38,9 @@ export class PendingSideEffectsWorker {
           if (item.effectType === 'SYNC_ENQUEUE') {
             const operation = (item.payload?.action as 'CREATE' | 'UPDATE' | 'DELETE') || 'CREATE';
             const entityPayload = item.payload?.trx || item.payload?.account || item.payload;
-            const opId = entityPayload?.operationId || item.sourceId;
+            // Prefer the separately persisted idempotency key. Older payloads may
+            // only carry it inside the entity; sourceId is the final legacy fallback.
+            const opId = item.payload?.operationId || entityPayload?.operationId || item.sourceId;
 
             await syncEngine.enqueueMutation(
               item.sourceType,
