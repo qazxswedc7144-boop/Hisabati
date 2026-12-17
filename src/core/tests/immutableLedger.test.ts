@@ -133,11 +133,11 @@ export const ImmutableLedgerTestSuite = {
       addResult(10, 'إعادة الترحيل (POST) لعملية مرحلة لا يضاعف الرصيد', balBeforeDoublePost === balAfterDoublePost);
 
       // REV-003: A posted entry is reversed by a linked opposite posted entry.
+      const balanceBeforeReverseSource = (await db.accounts.get(testAccountId))?.currentBalanceMinor || 0;
       const reverseSource = await transactionEngine.createTransaction({
         accountId: testAccountId, type: 'debit', amount: 250, status: 'posted',
         date: '2026-01-02', operationId: 'rev003_source_' + Date.now(),
       });
-      const beforeReverse = (await db.accounts.get(testAccountId))?.currentBalanceMinor || 0;
       const reverseActor = { id: 'rev003_owner', name: 'REV003 Owner', role: 'owner' as const };
       const reversingEntry = await transactionEngine.reverseTransaction(reverseSource.id, 'تصحيح قيد تجريبي', reverseActor);
       const sourceAfterReverse = await db.transactions.get(reverseSource.id);
@@ -147,13 +147,13 @@ export const ImmutableLedgerTestSuite = {
         sourceAfterReverse.reversalTransactionId === reversingEntry.id &&
         reversingEntry.reversalOfTransactionId === reverseSource.id &&
         reversingEntry.type === 'credit' && reversingEntry.status === 'posted' &&
-        afterReverse?.currentBalanceMinor === beforeReverse
+        afterReverse?.currentBalanceMinor === balanceBeforeReverseSource
       );
       addResult(18, 'REV-003: إنشاء قيد معاكس مرتبط يحافظ على الأصل ويعيد صافي الرصيد', reversalInvariant,
         JSON.stringify({ sourceStatus: sourceAfterReverse?.status, sourceLink: sourceAfterReverse?.reversalTransactionId,
           reversalId: reversingEntry.id, reversalLink: reversingEntry.reversalOfTransactionId,
           reversalType: reversingEntry.type, reversalStatus: reversingEntry.status,
-          balanceBefore: beforeReverse, balanceAfter: afterReverse?.currentBalanceMinor }));
+          balanceBeforeSource: balanceBeforeReverseSource, balanceAfter: afterReverse?.currentBalanceMinor }));
 
       const repeatedReversal = await transactionEngine.reverseTransaction(reverseSource.id, 'طلب مكرر', reverseActor);
       const reversalCount = await db.transactions.filter(t => t.reversalOfTransactionId === reverseSource.id).count();
