@@ -128,8 +128,20 @@ export class FinancialIntegrationTestSuite {
       const beforeSar = await engine.getGlobalSummary('SAR');
       const yer = await accountRepository.create({ name: 'حساب اختبار YER', phone: '771001001', currency: 'YER' });
       const sar = await accountRepository.create({ name: 'حساب اختبار SAR', phone: '771001002', currency: 'SAR' });
+      const backupBefore = await backupService.generateBackupPayload({ internal: true });
       await engine.createTransaction({ accountId: yer.id, type: 'debit', amount: 100, currency: 'YER', date: '2026-12-01' });
       await engine.createTransaction({ accountId: sar.id, type: 'debit', amount: 1.25, currency: 'SAR', date: '2026-12-01' });
+      const backupAfter = await backupService.generateBackupPayload({ internal: true });
+      const backupYerDelta = (backupAfter.metadata.totalsByCurrency?.YER?.totalDebitMinor || 0) -
+        (backupBefore.metadata.totalsByCurrency?.YER?.totalDebitMinor || 0);
+      const backupSarDelta = (backupAfter.metadata.totalsByCurrency?.SAR?.totalDebitMinor || 0) -
+        (backupBefore.metadata.totalsByCurrency?.SAR?.totalDebitMinor || 0);
+      if (backupYerDelta !== 100 || backupSarDelta !== 125) {
+        throw new Error(`Backup metadata mixed currency totals: YER delta=${backupYerDelta}, SAR delta=${backupSarDelta}`);
+      }
+      if (backupAfter.metadata.totalDebitMinor! - backupBefore.metadata.totalDebitMinor! !== 100) {
+        throw new Error('Legacy backup scalar totalDebitMinor must represent the default YER currency only');
+      }
       const summary = await engine.getGlobalSummary();
       const yerDelta = (summary.byCurrency?.YER?.totalDebitMinor || 0) - (beforeYer.byCurrency?.YER?.totalDebitMinor || 0);
       const sarDelta = (summary.byCurrency?.SAR?.totalDebitMinor || 0) - (beforeSar.byCurrency?.SAR?.totalDebitMinor || 0);
