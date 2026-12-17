@@ -233,6 +233,9 @@ export class FinancialTransactionEngine {
       accountCurrency: account.currency,
       systemCurrency: freshSettings.currency,
     });
+    if (account.currency && activeCurrency !== account.currency) {
+      throw new Error(`[Financial Safety] لا يمكن تسجيل معاملة بعملة ${activeCurrency} على حساب عملته ${account.currency}`);
+    }
 
     const financialAmount = validateAndResolveFinancialAmount(dto.amount, dto.amountMinor, activeCurrency);
     const safeAmount = financialAmount.amount;
@@ -514,6 +517,11 @@ export class FinancialTransactionEngine {
         }
 
         for (const leg of validatedLegs) {
+          const legAccount = await transaction.table('accounts').get(leg.accountId) as Account | undefined;
+          if (!legAccount) throw new Error(`الحساب ${leg.accountId} غير موجود في القيد المزدوج`);
+          if (legAccount.currency && legAccount.currency !== currency) {
+            throw new Error(`[Financial Safety] عملة القيد ${currency} لا تطابق عملة الحساب ${legAccount.currency} (${leg.accountId})`);
+          }
           const id = 'trx_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8);
           const trxStatus = dto.status || 'posted';
           const trx: Transaction = {
@@ -646,6 +654,9 @@ export class FinancialTransactionEngine {
         accountCurrency: account.currency,
         systemCurrency: freshSettings.currency,
       });
+      if (account.currency && activeCurrency !== account.currency) {
+        throw new Error(`[Financial Safety] لا يمكن نقل/تعديل المعاملة بعملة ${activeCurrency} على حساب عملته ${account.currency}`);
+      }
 
       let financial;
       if (dto.amountMinor !== undefined || dto.amount !== undefined) {
