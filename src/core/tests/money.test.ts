@@ -281,7 +281,7 @@ export class MoneyTestSuite {
     await runTest('MONEY_14', 'Database & Schema Safety', 'الحفاظ الصارم على إصدارات المخطط وقاعدة البيانات', () => {
       // 1. Dexie versions inspection
       const version = (db as any).verno;
-      if (version !== 13) {
+      if (version !== 14) {
         throw new Error(`Dexie version must be exactly 14, found ${version}`);
       }
 
