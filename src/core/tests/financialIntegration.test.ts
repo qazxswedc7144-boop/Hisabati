@@ -124,16 +124,24 @@ export class FinancialIntegrationTestSuite {
 
     // REV-001: Global totals must remain separated by currency.
     await run('REV-001-01', 'فصل ملخص الحسابات حسب العملة وعدم جمع الوحدات الصغرى المختلفة', async () => {
+      const beforeYer = await engine.getGlobalSummary('YER');
+      const beforeSar = await engine.getGlobalSummary('SAR');
       const yer = await accountRepository.create({ name: 'حساب اختبار YER', phone: '771001001', currency: 'YER' });
       const sar = await accountRepository.create({ name: 'حساب اختبار SAR', phone: '771001002', currency: 'SAR' });
       await engine.createTransaction({ accountId: yer.id, type: 'debit', amount: 100, currency: 'YER', date: '2026-12-01' });
       await engine.createTransaction({ accountId: sar.id, type: 'debit', amount: 1.25, currency: 'SAR', date: '2026-12-01' });
       const summary = await engine.getGlobalSummary();
-      if (summary.byCurrency?.YER?.totalDebitMinor !== 100) throw new Error('إجمالي YER غير معزول أو غير صحيح');
-      if (summary.byCurrency?.SAR?.totalDebitMinor !== 125) throw new Error('إجمالي SAR غير معزول أو غير صحيح');
-      if (summary.totalDebitMinor !== 100) throw new Error('الحقول الرقمية القديمة يجب أن تمثل عملة النظام YER فقط');
+      const yerDelta = (summary.byCurrency?.YER?.totalDebitMinor || 0) - (beforeYer.byCurrency?.YER?.totalDebitMinor || 0);
+      const sarDelta = (summary.byCurrency?.SAR?.totalDebitMinor || 0) - (beforeSar.byCurrency?.SAR?.totalDebitMinor || 0);
+      if (yerDelta !== 100) throw new Error(`إجمالي YER غير معزول أو غير صحيح: ${yerDelta}`);
+      if (sarDelta !== 125) throw new Error(`إجمالي SAR غير معزول أو غير صحيح: ${sarDelta}`);
+      if (summary.totalDebitMinor - beforeYer.totalDebitMinor !== 100) {
+        throw new Error('الحقول الرقمية القديمة يجب أن تمثل عملة النظام YER فقط');
+      }
       const sarSummary = await engine.getGlobalSummary('SAR');
-      if (sarSummary.totalDebitMinor !== 125) throw new Error('تحديد عملة SAR لم يرجع إجمالي SAR فقط');
+      if (sarSummary.totalDebitMinor - beforeSar.totalDebitMinor !== 125) {
+        throw new Error('تحديد عملة SAR لم يرجع إجمالي SAR فقط');
+      }
     });
 
     // REV-001: Account statements must reject mixed-currency ledger rows.
