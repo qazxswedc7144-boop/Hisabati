@@ -203,10 +203,14 @@ export class FinancialAuditPart2TestSuite {
       if (snap.balances[acc1Id] !== acc?.currentBalanceMinor) throw new Error('Snapshot balance mismatch');
     });
 
-    await test('14. Snapshot Transaction Count', async () => {
+    await test('14. Snapshot Transaction Count & Unique Snapshot IDs', async () => {
       const count = await db.transactions.count();
       const snap = await financialSnapshotService.createSnapshot();
-      if (snap.transactionCount !== count) throw new Error('Transaction count mismatch');
+      const secondSnap = await financialSnapshotService.createSnapshot();
+      if (snap.transactionCount !== count || secondSnap.transactionCount !== count) {
+        throw new Error('Transaction count mismatch');
+      }
+      if (snap.id === secondSnap.id) throw new Error('Snapshot IDs collided during back-to-back creation');
     });
 
     await test('15. Snapshot integrityHash verification', async () => {

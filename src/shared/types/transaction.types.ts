@@ -24,6 +24,7 @@ export interface Transaction {
   postedBy?: string;
   reversedAt?: string;
   reversedBy?: string;
+  reversalTransactionId?: string;
   reversalOfTransactionId?: string;
   correctedByTransactionId?: string;
   /** Explicit provenance marker for rows migrated from the historical 2-decimal zero-decimal-currency representation. */
