@@ -122,6 +122,33 @@ export class FinancialIntegrationTestSuite {
       }
     });
 
+    // REV-001: Global totals must remain separated by currency.
+    await run('REV-001-01', 'فصل ملخص الحسابات حسب العملة وعدم جمع الوحدات الصغرى المختلفة', async () => {
+      const yer = await accountRepository.create({ name: 'حساب اختبار YER', phone: '771001001', currency: 'YER' });
+      const sar = await accountRepository.create({ name: 'حساب اختبار SAR', phone: '771001002', currency: 'SAR' });
+      await engine.createTransaction({ accountId: yer.id, type: 'debit', amount: 100, currency: 'YER', date: '2026-12-01' });
+      await engine.createTransaction({ accountId: sar.id, type: 'debit', amount: 1.25, currency: 'SAR', date: '2026-12-01' });
+      const summary = await engine.getGlobalSummary();
+      if (summary.byCurrency?.YER?.totalDebitMinor !== 100) throw new Error('إجمالي YER غير معزول أو غير صحيح');
+      if (summary.byCurrency?.SAR?.totalDebitMinor !== 125) throw new Error('إجمالي SAR غير معزول أو غير صحيح');
+      if (summary.totalDebitMinor !== 100) throw new Error('الحقول الرقمية القديمة يجب أن تمثل عملة النظام YER فقط');
+      const sarSummary = await engine.getGlobalSummary('SAR');
+      if (sarSummary.totalDebitMinor !== 125) throw new Error('تحديد عملة SAR لم يرجع إجمالي SAR فقط');
+    });
+
+    // REV-001: Account statements must reject mixed-currency ledger rows.
+    await run('REV-001-02', 'رفض حساب مؤشرات حساب واحد من معاملات بعملات متعارضة', async () => {
+      const { computeAccountMetricsFromTransactions } = await import('../utils/financial');
+      let rejected = false;
+      try {
+        computeAccountMetricsFromTransactions([
+          { id: 'rev001_yer', accountId: 'acc_rev001', type: 'debit', amount: 100, amountMinor: 100, currency: 'YER', date: '2026-12-01', createdAt: '', updatedAt: '' },
+          { id: 'rev001_sar', accountId: 'acc_rev001', type: 'debit', amount: 1, amountMinor: 100, currency: 'SAR', date: '2026-12-02', createdAt: '', updatedAt: '' },
+        ], 'YER');
+      } catch { rejected = true; }
+      if (!rejected) throw new Error('لم يتم رفض سجل حساب يحتوي على عملتين مختلفتين');
+    });
+
     // FIN-04: Multi-Currency Dual Representation Consistency
     await run('FIN-04', 'التحقق من صحة التمثيل المزدوج عبر مختلف العملات (YER, SAR, USD, KWD)', async () => {
       // YER (0 decimals, factor 1)
