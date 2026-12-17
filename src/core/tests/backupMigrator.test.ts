@@ -204,7 +204,12 @@ export class BackupMigratorTestSuite {
           { id: 'trx_legacy_sar', accountId: 'acc_legacy_sar', amount: 1.25, amountMinor: 125, type: 'debit', currency: 'SAR', status: 'posted', date: '2026-01-01' },
         ] as any;
 
+        const { calculateLegacyBackupPayloadHash, verifyBackupIntegrityHash } = await import('../utils/crypto');
+        legacy.metadata.integrityHash = await calculateLegacyBackupPayloadHash(legacy, 5);
         const migrated = await migrateBackupPayload(legacy);
+        if (!(await verifyBackupIntegrityHash(migrated))) {
+          throw new Error('V5 integrity hash was not verifiable after the V5 -> V6 currency migration');
+        }
         if (migrated.metadata.totalsByCurrency?.YER?.totalDebitMinor !== 100) {
           throw new Error('YER migration total is missing or incorrect');
         }
