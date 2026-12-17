@@ -483,7 +483,7 @@ export class RestoreHardeningTestSuite {
     await this.runTest(
       results,
       'RST-11',
-      'عزل قاعدة البيانات: ثبات Dexie v13 مع ثبات BACKUP_SCHEMA_VERSION=6 و FINANCIAL_FORMAT_VERSION=1',
+      'عزل قاعدة البيانات: ثبات Dexie v14 مع ثبات BACKUP_SCHEMA_VERSION=6 و FINANCIAL_FORMAT_VERSION=1',
       async () => {
         if (DATABASE_SCHEMA_VERSION !== 14) {
           throw new Error(`DATABASE_SCHEMA_VERSION must remain 14, got ${DATABASE_SCHEMA_VERSION}`);
