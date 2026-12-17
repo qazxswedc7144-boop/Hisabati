@@ -171,6 +171,46 @@ export class SyncQueueAtomicityTestSuite {
         }
       });
 
+      // T-S8: Recovery must use the separately persisted operationId when entity payload lacks it.
+      await runTest('T-S8', async () => {
+        const id = `${prefix}_explicit_operation_id`;
+        const sourceId = `${prefix}_explicit_operation_source`;
+        const expectedOperationId = `${prefix}_explicit_operation_key`;
+        const originalEnqueue = syncEngine.enqueueMutation;
+        let capturedOperationId: string | undefined;
+        await db.pendingSideEffects.put({
+          id,
+          sourceType: 'transaction',
+          sourceId,
+          effectType: 'SYNC_ENQUEUE',
+          payload: { action: 'CREATE', trx: { marker: 'payload-without-operation-id' }, operationId: expectedOperationId },
+          createdAt: new Date().toISOString(),
+          retries: 0,
+        });
+        try {
+          (syncEngine as any).enqueueMutation = async (
+            _entityType: string,
+            _entityId: string,
+            _operation: string,
+            _payload: unknown,
+            operationId: string
+          ) => {
+            capturedOperationId = operationId;
+          };
+          const processed = await new PendingSideEffectsWorker().processPendingSideEffects();
+          if (processed !== 1) throw new Error(`T-S8 failed: expected one recovered side effect, got ${processed}`);
+          if (capturedOperationId !== expectedOperationId) {
+            throw new Error(`T-S8 failed: expected persisted operationId ${expectedOperationId}, got ${capturedOperationId}`);
+          }
+          if (await db.pendingSideEffects.get(id)) {
+            throw new Error('T-S8 failed: successfully enqueued side effect was not removed');
+          }
+        } finally {
+          (syncEngine as any).enqueueMutation = originalEnqueue;
+          await db.pendingSideEffects.delete(id);
+        }
+      });
+
       // T-S5: Pre-existing pending/processing rows are retained and no new row is added.
       await runTest('T-S5', async () => {
         const operationId = `${prefix}_existing_active`;
