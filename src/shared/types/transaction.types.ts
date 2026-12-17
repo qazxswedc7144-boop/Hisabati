@@ -26,6 +26,8 @@ export interface Transaction {
   reversedBy?: string;
   reversalOfTransactionId?: string;
   correctedByTransactionId?: string;
+  /** Explicit provenance marker for rows migrated from the historical 2-decimal zero-decimal-currency representation. */
+  moneyRepresentation?: 'legacy-2dp';
 
   // Optional populated fields for UI convenience
   accountName?: string;
@@ -111,6 +113,14 @@ export interface TransactionSummary {
   netBalance: number;    // صافي الرصيد (لك - عليك)
   netBalanceMinor?: number;
   totalTransactions: number;
+  currency?: CurrencyCode;
+  /** Currency-separated totals. Scalar totals represent the requested/system currency only. */
+  byCurrency?: Partial<Record<CurrencyCode, {
+    totalDebit: number; totalDebitMinor: number;
+    totalCredit: number; totalCreditMinor: number;
+    netBalance: number; netBalanceMinor: number;
+    totalTransactions: number;
+  }>>;
 }
 
 export interface DebtRecord {
