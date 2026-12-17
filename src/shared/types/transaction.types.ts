@@ -111,6 +111,7 @@ export interface TransactionSummary {
   netBalance: number;    // صافي الرصيد (لك - عليك)
   netBalanceMinor?: number;
   totalTransactions: number;
+  currency?: CurrencyCode;
   /** Currency-separated totals. Scalar totals represent the requested/system currency only. */
   byCurrency?: Partial<Record<CurrencyCode, {
     totalDebit: number; totalDebitMinor: number;
