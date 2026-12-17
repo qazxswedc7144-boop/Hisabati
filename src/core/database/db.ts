@@ -6,6 +6,7 @@
 
 import Dexie, { type Table } from 'dexie';
 import { decimalToMinor } from '../money/converter';
+import { migrateLegacyMoneyRepresentations } from '../money/legacyMoneyMigration';
 import {
   Account,
   Transaction,
@@ -416,6 +417,12 @@ export class HisabatiDatabase extends Dexie {
         await tx.table('aiCommands').bulkAdd(records);
       }
       await settingsTable.delete('pending_ai_commands');
+    });
+
+    // Version 14: Explicitly mark ambiguous legacy 2-decimal rows in zero-decimal currencies.
+    // The migration never rewrites amount/amountMinor and stores exact originals for rollback.
+    this.version(14).stores({}).upgrade(async (tx) => {
+      await migrateLegacyMoneyRepresentations(tx);
     });
   }
 }

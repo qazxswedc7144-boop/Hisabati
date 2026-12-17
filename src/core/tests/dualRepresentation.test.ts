@@ -197,9 +197,9 @@ export class DualRepresentationTestSuite {
     });
 
     // Test 7: Schema Version and Constants Immunity
-    await run('DUAL-07', 'مطابقة إصدار Dexie v13 مع ثبات Backup Schema V6 و Format V1', async () => {
-      if (DATABASE_SCHEMA_VERSION !== 13 || db.verno !== DATABASE_SCHEMA_VERSION) {
-        throw new Error(`خطأ حرج: إصدار Dexie (${db.verno}) و DATABASE_SCHEMA_VERSION (${DATABASE_SCHEMA_VERSION}) يجب أن يكونا 13.`);
+    await run('DUAL-07', 'مطابقة إصدار Dexie v14 مع ثبات Backup Schema V6 و Format V1', async () => {
+      if (DATABASE_SCHEMA_VERSION !== 14 || db.verno !== DATABASE_SCHEMA_VERSION) {
+        throw new Error(`خطأ حرج: إصدار Dexie (${db.verno}) و DATABASE_SCHEMA_VERSION (${DATABASE_SCHEMA_VERSION}) يجب أن يكونا 14.`);
       }
       if (BACKUP_SCHEMA_VERSION !== 6) {
         throw new Error(`خطأ حرج: تم تعديل BACKUP_SCHEMA_VERSION إلى ${BACKUP_SCHEMA_VERSION}. يجب أن يبقى 6.`);
@@ -207,6 +207,100 @@ export class DualRepresentationTestSuite {
       if (FINANCIAL_FORMAT_VERSION !== 1) {
         throw new Error(`خطأ حرج: تم تعديل FINANCIAL_FORMAT_VERSION إلى ${FINANCIAL_FORMAT_VERSION}. يجب أن يبقى 1.`);
       }
+    });
+
+    // REV-002: legacy scale is explicit, preserved, and reversible.
+    await run('REV-002-01', 'ترحيل تمثيل YER القديم بعلامة صريحة دون تغيير المبلغ', async () => {
+      const { migrateLegacyMoneyRepresentations, rollbackLegacyMoneyRepresentationMigration, LEGACY_MONEY_MIGRATION_ID } = await import('../money/legacyMoneyMigration');
+      const id = 'rev002_legacy_yer_' + Date.now();
+      const original = { id, accountId: 'rev002_acc', type: 'debit' as const, amount: 10.5, amountMinor: 1050, currency: 'YER' as const, date: '2026-01-01', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+      await db.accounts.put({ id: 'rev002_acc', name: 'REV-002', currency: 'YER', createdAt: original.createdAt, updatedAt: original.updatedAt } as any);
+      await db.transactions.put(original as any);
+      const migrated = await db.transaction('rw', db.transactions, db.accounts, db.settings, db.safetyBackups, async tx => migrateLegacyMoneyRepresentations(tx));
+      const marked = await db.transactions.get(id);
+      if (migrated !== 1 || marked?.moneyRepresentation !== 'legacy-2dp') throw new Error('لم يتم تمييز السجل القديم صراحة');
+      if (marked?.amount !== original.amount || marked?.amountMinor !== original.amountMinor) throw new Error('الترحيل غيّر القيم المالية');
+      const restored = await rollbackLegacyMoneyRepresentationMigration(db);
+      const rolledBack = await db.transactions.get(id);
+      if (restored !== 1 || rolledBack?.moneyRepresentation !== undefined || rolledBack?.amount !== original.amount || rolledBack?.amountMinor !== original.amountMinor) throw new Error('لم تعد البيانات إلى حالتها الأصلية بدقة');
+      if (await db.safetyBackups.get(LEGACY_MONEY_MIGRATION_ID)) throw new Error('لم يُحذف سجل النسخة الاحتياطية بعد التراجع');
+      await db.transactions.delete(id);
+      await db.accounts.delete('rev002_acc');
+    });
+
+    await run('REV-002-02', 'رفض الاستثناء القديم دون علامة وقبوله فقط للسجل المعلّم عبر مسار التحقق المالي', async () => {
+      const { validateDualMoneyRepresentation } = await import('../money/validator');
+      const { validateAndResolveFinancialAmount } = await import('../money/financialSafety');
+      if (validateDualMoneyRepresentation(10.5, 1050, 'YER').isValid) throw new Error('قُبل تمثيل YER القديم دون علامة');
+      if (!validateDualMoneyRepresentation(10.5, 1050, 'YER', 'legacy-2dp').isValid) throw new Error('رُفض السجل القديم بعد تمييزه');
+      if (validateDualMoneyRepresentation(10.5, 1050, 'JPY', undefined).isValid) throw new Error('قُبل تمثيل JPY القديم دون علامة');
+      if (!validateDualMoneyRepresentation(10.5, 1050, 'JPY', 'legacy-2dp').isValid) throw new Error('لم يدعم التمييز الصريح لليـن الياباني');
+
+      const resolvedLegacy = validateAndResolveFinancialAmount(10.5, 1050, 'YER', 'legacy-2dp');
+      if (resolvedLegacy.amountMinor !== 1050 || resolvedLegacy.amount !== 10.5) {
+        throw new Error('مسار التحقق المالي لم يحافظ على قيم السجل القديم المعلّم');
+      }
+      let rejectedWithoutMarker = false;
+      try {
+        validateAndResolveFinancialAmount(10.5, 1050, 'YER');
+      } catch {
+        rejectedWithoutMarker = true;
+      }
+      if (!rejectedWithoutMarker) throw new Error('مسار التحقق المالي قبل تمثيلاً قديماً دون علامة');
+
+      let rejectedChangedLegacyPair = false;
+      try {
+        validateAndResolveFinancialAmount(11.5, 1150, 'YER');
+      } catch {
+        rejectedChangedLegacyPair = true;
+      }
+      if (!rejectedChangedLegacyPair) throw new Error('قُبل تمثيل مالي غير قياسي دون علامة السجل الأصلي');
+    });
+
+    await run('REV-002-03', 'تعديل السجل المرحّل يحافظ على العلامة للبيانات الوصفية فقط ويزيلها عند التغيير المالي', async () => {
+      const acc = await accountRepository.create({
+        name: 'حساب اختبار علامة الترحيل',
+        phone: '770000029',
+        category: 'customer',
+        currency: 'YER',
+      });
+      const id = 'rev002_update_legacy_' + Date.now();
+      const now = new Date().toISOString();
+      await db.transactions.put({
+        id,
+        accountId: acc.id,
+        type: 'debit',
+        amount: 10.5,
+        amountMinor: 1050,
+        currency: 'YER',
+        date: '2026-01-01',
+        status: 'draft',
+        moneyRepresentation: 'legacy-2dp',
+        createdAt: now,
+        updatedAt: now,
+      } as any);
+
+      const metadataOnly = await engine.updateTransaction(id, { note: 'تحديث وصف فقط' });
+      if (metadataOnly?.moneyRepresentation !== 'legacy-2dp') {
+        throw new Error('تحديث البيانات الوصفية أسقط علامة السجل المرحّل');
+      }
+
+      let rejectedEditedLegacyPair = false;
+      try {
+        await engine.updateTransaction(id, { amount: 11.5, amountMinor: 1150 });
+      } catch {
+        rejectedEditedLegacyPair = true;
+      }
+      if (!rejectedEditedLegacyPair) {
+        throw new Error('محرك المعاملات استخدم علامة السجل القديم لقبول مبلغ مالي تم تغييره');
+      }
+
+      const canonical = await engine.updateTransaction(id, { amount: 12, amountMinor: 12 });
+      if (canonical?.amount !== 12 || canonical.amountMinor !== 12 || canonical.moneyRepresentation !== undefined) {
+        throw new Error('لم يزل المحرك علامة الترحيل بعد اعتماد تمثيل مالي قياسي جديد');
+      }
+      await db.transactions.delete(id);
+      await db.accounts.delete(acc.id);
     });
 
     // Test 8: Idempotency & Unique OperationId enforcement
