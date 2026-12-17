@@ -183,6 +183,35 @@ export const ImmutableLedgerTestSuite = {
           persistedLegacyReversal.moneyRepresentation === 'legacy-2dp'
       );
 
+      // A marked legacy row with a mismatched minor-unit value must not be reversed.
+      const invalidLegacySource = await transactionEngine.createTransaction({
+        accountId: testAccountId, type: 'debit', amount: 100, status: 'posted',
+        date: '2026-01-02', operationId: 'rev003_invalid_legacy_' + Date.now(),
+      });
+      await db.transactions.update(invalidLegacySource.id, {
+        amount: 1.5,
+        amountMinor: 151,
+        moneyRepresentation: 'legacy-2dp',
+      } as any);
+      let invalidLegacyRejected = false;
+      try {
+        await transactionEngine.reverseTransaction(invalidLegacySource.id, 'رفض تمثيل قديم غير متسق', reverseActor);
+      } catch {
+        invalidLegacyRejected = true;
+      }
+      const invalidLegacyAfter = await db.transactions.get(invalidLegacySource.id);
+      const invalidLegacyReversalCount = await db.transactions.filter(
+        t => t.reversalOfTransactionId === invalidLegacySource.id
+      ).count();
+      addResult(
+        25,
+        'REV-002/003: رفض عكس سجل قديم بعلامة صحيحة شكلياً لكن بقيم مالية غير متطابقة',
+        invalidLegacyRejected &&
+          invalidLegacyAfter?.status === 'posted' &&
+          !invalidLegacyAfter.reversalTransactionId &&
+          invalidLegacyReversalCount === 0
+      );
+
       let viewerDenied = false;
       try {
         await transactionEngine.reverseTransaction(reverseSource.id, 'محاولة مشاهد', { id: 'rev003_viewer', name: 'Viewer', role: 'viewer' });
