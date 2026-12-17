@@ -211,8 +211,11 @@ export class BackupMigratorTestSuite {
         if (migrated.metadata.totalsByCurrency?.SAR?.totalDebitMinor !== 125) {
           throw new Error('SAR migration total is missing or incorrect');
         }
-        if (migrated.metadata.totalDebitMinor !== 100 || migrated.metadata.totalDebitSum !== 100) {
-          throw new Error('Legacy scalar totals must represent the default YER currency only');
+        if (migrated.metadata.totalDebitMinor !== 100) {
+          throw new Error('Legacy scalar totalDebitMinor must represent the default YER currency only');
+        }
+        if (migrated.metadata.totalDebitSum !== 1500) {
+          throw new Error('V5 decimal totals must remain unchanged so the original V5 integrity hash stays verifiable');
         }
       }
     );
