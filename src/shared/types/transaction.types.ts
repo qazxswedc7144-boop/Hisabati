@@ -25,6 +25,7 @@ export interface Transaction {
   reversedAt?: string;
   reversedBy?: string;
   reversalOfTransactionId?: string;
+  reversalTransactionId?: string;
   correctedByTransactionId?: string;
 
   // Optional populated fields for UI convenience
