@@ -261,8 +261,8 @@ export function migrateBackupV5ToV6(payload: unknown): BackupPayload {
   };
   migrated.metadata.totalDebitMinor = defaultTotals.totalDebitMinor;
   migrated.metadata.totalCreditMinor = defaultTotals.totalCreditMinor;
-  migrated.metadata.totalDebitSum = defaultTotals.totalDebitSum;
-  migrated.metadata.totalCreditSum = defaultTotals.totalCreditSum;
+  // Keep legacy decimal totals unchanged so the original V5 integrity hash remains verifiable.
+  // New consumers must use totalsByCurrency; totalDebitMinor/totalCreditMinor are default-currency only.
   migrated.metadata.totalsByCurrency = totalsByCurrency;
   migrated.metadata.backupSchemaVersion = 6;
   migrated.metadata.schemaVersion = 6;
