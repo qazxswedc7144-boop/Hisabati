@@ -212,6 +212,10 @@ export const ImmutableLedgerTestSuite = {
           invalidLegacyReversalCount === 0
       );
 
+      // Remove the deliberately corrupted fixture and rebuild the account before later ledger tests.
+      await db.transactions.delete(invalidLegacySource.id);
+      await transactionEngine.recalculateAccountBalance(testAccountId, 'YER');
+
       let viewerDenied = false;
       try {
         await transactionEngine.reverseTransaction(reverseSource.id, 'محاولة مشاهد', { id: 'rev003_viewer', name: 'Viewer', role: 'viewer' });
