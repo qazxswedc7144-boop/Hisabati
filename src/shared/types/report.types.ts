@@ -59,7 +59,7 @@ export interface DailyFinancialMetric {
 }
 
 export interface FinancialSummaryReport {
-  currency: CurrencyCode;
+  currency?: CurrencyCode;
   dateRange: DateRange;
   preset: DatePreset;
   generatedAt: string;
@@ -92,7 +92,7 @@ export interface ReceivablesReportItem {
 }
 
 export interface ReceivablesReport {
-  currency: CurrencyCode;
+  currency?: CurrencyCode;
   generatedAt: string;
   totalAmount: number;
   totalAmountMinor?: number;
@@ -113,7 +113,7 @@ export interface PayablesReportItem {
 }
 
 export interface PayablesReport {
-  currency: CurrencyCode;
+  currency?: CurrencyCode;
   generatedAt: string;
   totalAmount: number;
   totalAmountMinor?: number;
@@ -125,7 +125,7 @@ export interface PayablesReport {
 }
 
 export interface TopAccountsReport {
-  currency: CurrencyCode;
+  currency?: CurrencyCode;
   topDebtors: ReceivablesReportItem[];
   topCreditors: PayablesReportItem[];
 }
