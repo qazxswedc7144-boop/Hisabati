@@ -647,9 +647,25 @@ export class FinancialTransactionEngine {
         systemCurrency: freshSettings.currency,
       });
 
+      const hasFinancialInput = dto.amountMinor !== undefined || dto.amount !== undefined;
+      // The migration marker may authorize only the exact unchanged legacy pair on its original currency.
+      // Any financial edit must pass the canonical validator and clears the historical exception.
+      const canPreserveLegacyRepresentation = !hasFinancialInput || (
+        dto.amount !== undefined &&
+        dto.amountMinor !== undefined &&
+        dto.amount === freshTrx.amount &&
+        dto.amountMinor === freshTrx.amountMinor &&
+        activeCurrency === (freshTrx.currency || account.currency || freshSettings.currency)
+      );
+      const financialRepresentation = canPreserveLegacyRepresentation ? freshTrx.moneyRepresentation : undefined;
       let financial;
-      if (dto.amountMinor !== undefined || dto.amount !== undefined) {
-        financial = validateAndResolveFinancialAmount(dto.amount, dto.amountMinor, activeCurrency);
+      if (hasFinancialInput) {
+        financial = validateAndResolveFinancialAmount(
+          dto.amount,
+          dto.amountMinor,
+          activeCurrency,
+          financialRepresentation
+        );
       } else {
         financial = { amount: freshTrx.amount, amountMinor: freshTrx.amountMinor };
       }
@@ -661,6 +677,7 @@ export class FinancialTransactionEngine {
         amount: financial.amount,
         amountMinor: financial.amountMinor,
         currency: activeCurrency,
+        moneyRepresentation: canPreserveLegacyRepresentation ? freshTrx.moneyRepresentation : undefined,
         date: dto.date || freshTrx.date,
         note: dto.note !== undefined ? (dto.note.trim() || undefined) : freshTrx.note,
         receiptNumber: dto.receiptNumber !== undefined ? (dto.receiptNumber.trim() || undefined) : freshTrx.receiptNumber,
