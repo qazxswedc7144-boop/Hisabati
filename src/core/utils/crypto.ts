@@ -36,6 +36,12 @@ function buildCanonicalContent(payload: {
   totalCreditSum: number;
   totalDebitMinor?: number;
   totalCreditMinor?: number;
+  totalsByCurrency?: Record<string, {
+    totalDebitSum: number;
+    totalCreditSum: number;
+    totalDebitMinor: number;
+    totalCreditMinor: number;
+  }>;
   accounts: any[];
   transactions: any[];
   settings?: any[];
@@ -129,6 +135,11 @@ function buildCanonicalContent(payload: {
       postedAt: t.postedAt,
       updatedAt: t.updatedAt,
     }));
+    // Optional V6 metadata extension: preserve old hashes when absent, but protect
+    // currency-separated totals whenever the new field is present.
+    if (payload.totalsByCurrency !== undefined) {
+      base.totalsByCurrency = payload.totalsByCurrency;
+    }
   }
 
   return JSON.stringify(base);
@@ -154,6 +165,12 @@ export async function calculateBackupPayloadHash(payloadWithoutHash: {
     totalCreditSum: number;
     totalDebitMinor?: number;
     totalCreditMinor?: number;
+    totalsByCurrency?: Record<string, {
+      totalDebitSum: number;
+      totalCreditSum: number;
+      totalDebitMinor: number;
+      totalCreditMinor: number;
+    }>;
     isEncrypted?: boolean;
   };
   accounts: any[];
@@ -180,6 +197,7 @@ export async function calculateBackupPayloadHash(payloadWithoutHash: {
     totalCreditSum: payloadWithoutHash.metadata.totalCreditSum,
     totalDebitMinor: payloadWithoutHash.metadata.totalDebitMinor,
     totalCreditMinor: payloadWithoutHash.metadata.totalCreditMinor,
+    totalsByCurrency: payloadWithoutHash.metadata.totalsByCurrency,
     accounts: payloadWithoutHash.accounts,
     transactions: payloadWithoutHash.transactions,
     settings: payloadWithoutHash.settings,
