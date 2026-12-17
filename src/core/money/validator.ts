@@ -1,5 +1,4 @@
 import { CurrencyCode, MinorUnit } from '@/shared/types';
-import { getCurrencyDecimals } from './currency';
 import { minorToDecimal, decimalToMinor } from './converter';
 import { isLegacyTwoDecimalRepresentation, LEGACY_MONEY_REPRESENTATION } from './legacyMoneyMigration';
 
@@ -69,8 +68,6 @@ export function validateDualMoneyRepresentation(
       currency,
     };
   }
-
-  const decimals = getCurrencyDecimals(currency);
 
   // 6. Check sign consistency (unless zero)
   if (amount > 0 && amountMinor < 0) {
