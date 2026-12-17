@@ -896,10 +896,9 @@ export class FinancialTransactionEngine {
   async recalculateAllBalances(currency?: CurrencyCode): Promise<{ accountsUpdated: number }> {
     const systemCurrency = await settingsRepository.get<CurrencyCode>('currency', 'YER');
 
-    const activeCurrency = resolveRequiredCurrency({
-      transactionCurrency: currency,
-      systemCurrency,
-    });
+    // Recalculate each account in its own ledger currency. A global/system currency
+    // must never be applied to every account because that mixes minor-unit scales.
+    const fallbackCurrency = currency || systemCurrency;
     const allAccounts = await db.accounts.toArray();
     let count = 0;
 
@@ -908,7 +907,11 @@ export class FinancialTransactionEngine {
       const batch = allAccounts.slice(i, i + batchSize);
       await Promise.all(
         batch.map(async (acc) => {
-          await this.recalculateAccountBalance(acc.id, activeCurrency);
+          const accountCurrency = resolveRequiredCurrency({
+            accountCurrency: acc.currency,
+            systemCurrency: fallbackCurrency,
+          });
+          await this.recalculateAccountBalance(acc.id, accountCurrency);
         })
       );
       count += batch.length;
