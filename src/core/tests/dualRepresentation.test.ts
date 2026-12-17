@@ -209,6 +209,33 @@ export class DualRepresentationTestSuite {
       }
     });
 
+    // REV-002: legacy scale is explicit, preserved, and reversible.
+    await run('REV-002-01', 'ترحيل تمثيل YER القديم بعلامة صريحة دون تغيير المبلغ', async () => {
+      const { migrateLegacyMoneyRepresentations, rollbackLegacyMoneyRepresentationMigration, LEGACY_MONEY_MIGRATION_ID } = await import('../money/legacyMoneyMigration');
+      const id = 'rev002_legacy_yer_' + Date.now();
+      const original = { id, accountId: 'rev002_acc', type: 'debit' as const, amount: 10.5, amountMinor: 1050, currency: 'YER' as const, date: '2026-01-01', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+      await db.accounts.put({ id: 'rev002_acc', name: 'REV-002', currency: 'YER', createdAt: original.createdAt, updatedAt: original.updatedAt } as any);
+      await db.transactions.put(original as any);
+      const migrated = await db.transaction('rw', db.transactions, db.accounts, db.settings, db.safetyBackups, async tx => migrateLegacyMoneyRepresentations(tx));
+      const marked = await db.transactions.get(id);
+      if (migrated !== 1 || marked?.moneyRepresentation !== 'legacy-2dp') throw new Error('لم يتم تمييز السجل القديم صراحة');
+      if (marked?.amount !== original.amount || marked?.amountMinor !== original.amountMinor) throw new Error('الترحيل غيّر القيم المالية');
+      const restored = await rollbackLegacyMoneyRepresentationMigration(db);
+      const rolledBack = await db.transactions.get(id);
+      if (restored !== 1 || rolledBack?.moneyRepresentation !== undefined || rolledBack?.amount !== original.amount || rolledBack?.amountMinor !== original.amountMinor) throw new Error('لم تعد البيانات إلى حالتها الأصلية بدقة');
+      if (await db.safetyBackups.get(LEGACY_MONEY_MIGRATION_ID)) throw new Error('لم يُحذف سجل النسخة الاحتياطية بعد التراجع');
+      await db.transactions.delete(id);
+      await db.accounts.delete('rev002_acc');
+    });
+
+    await run('REV-002-02', 'رفض الاستثناء القديم دون علامة وقبوله فقط للسجل المعلّم', async () => {
+      const { validateDualMoneyRepresentation } = await import('../money/validator');
+      if (validateDualMoneyRepresentation(10.5, 1050, 'YER').isValid) throw new Error('قُبل تمثيل YER القديم دون علامة');
+      if (!validateDualMoneyRepresentation(10.5, 1050, 'YER', 'legacy-2dp').isValid) throw new Error('رُفض السجل القديم بعد تمييزه');
+      if (validateDualMoneyRepresentation(10.5, 1050, 'JPY', undefined).isValid) throw new Error('قُبل تمثيل JPY القديم دون علامة');
+      if (!validateDualMoneyRepresentation(10.5, 1050, 'JPY', 'legacy-2dp').isValid) throw new Error('لم يدعم التمييز الصريح لليـن الياباني');
+    });
+
     // Test 8: Idempotency & Unique OperationId enforcement
     await run('DUAL-08', 'منع التكرار ومعرف العملية الفريد (Idempotency)', async () => {
       const acc = await accountRepository.create({
