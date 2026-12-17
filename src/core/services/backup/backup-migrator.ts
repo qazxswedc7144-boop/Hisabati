@@ -226,7 +226,7 @@ export function migrateBackupV5ToV6(payload: unknown): BackupPayload {
         : decimalToMinor(t.amount || 0, currency as string);
       
       const status = t.status || 'posted';
-      if (status === 'posted') {
+      if (status === 'posted' || (status === 'reversed' && t.reversalTransactionId)) {
         if (t.type === 'debit') totalDebitMinor += minor;
         else if (t.type === 'credit') totalCreditMinor += minor;
       }
