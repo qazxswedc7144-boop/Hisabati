@@ -5,7 +5,7 @@
  */
 
 import { db, getDb } from '../database/db';
-import { BackupPayload, BackupMetadata } from '@/shared/types';
+import { BackupPayload, BackupMetadata, CurrencyCode } from '@/shared/types';
 import {
   calculateBackupPayloadHash,
   verifyBackupIntegrityHash,
@@ -74,32 +74,49 @@ export class BackupService {
     const auditTrail = await db.auditTrail.toArray(); // 1.6
     const debts = await db.debts.toArray(); // [1.6 T-A]
 
-    // 1.4: Compute sums with currency-aware minor units precision & status filtering
-    let totalDebitUnits = 0;
-    let totalCreditUnits = 0;
-    const defaultCurrency = settings.find(s => s.key === 'currency')?.value || 'YER';
+    // Compute backup totals independently per currency. Never add minor units
+    // from unlike currencies; the legacy scalar fields represent system currency only.
+    const defaultCurrency = (settings.find(s => s.key === 'currency')?.value || 'YER') as CurrencyCode;
+    const totalsByCurrency: Partial<Record<CurrencyCode, {
+      totalDebitMinor: number;
+      totalCreditMinor: number;
+      totalDebitSum: number;
+      totalCreditSum: number;
+    }>> = {};
+    const accountCurrencyById = new Map(accounts.map(account => [account.id, account.currency]));
 
     for (const trx of transactions) {
       const status = trx.status || 'posted';
       if (status !== 'posted') continue;
 
-      const trxCurrency = (trx.currency as any) || defaultCurrency;
+      const trxCurrency = (trx.currency || accountCurrencyById.get(trx.accountId) || defaultCurrency) as CurrencyCode;
       const amountUnits = trx.amountMinor !== undefined && isValidMinorUnit(trx.amountMinor)
         ? Math.abs(trx.amountMinor)
         : Math.abs(decimalToMinor(trx.amount, trxCurrency));
+      const group = totalsByCurrency[trxCurrency] || {
+        totalDebitMinor: 0,
+        totalCreditMinor: 0,
+        totalDebitSum: 0,
+        totalCreditSum: 0,
+      };
 
-      if (trx.type === 'debit') {
-        totalDebitUnits += amountUnits;
-      } else if (trx.type === 'credit') {
-        totalCreditUnits += amountUnits;
-      }
+      if (trx.type === 'debit') group.totalDebitMinor += amountUnits;
+      else if (trx.type === 'credit') group.totalCreditMinor += amountUnits;
+      group.totalDebitSum = minorToDecimal(group.totalDebitMinor, trxCurrency);
+      group.totalCreditSum = minorToDecimal(group.totalCreditMinor, trxCurrency);
+      totalsByCurrency[trxCurrency] = group;
     }
 
-    const totalDebitSum = minorToDecimal(totalDebitUnits, defaultCurrency as any);
-    const totalCreditSum = minorToDecimal(totalCreditUnits, defaultCurrency as any);
-
-    const totalDebitMinor = totalDebitUnits;
-    const totalCreditMinor = totalCreditUnits;
+    const defaultTotals = totalsByCurrency[defaultCurrency] || {
+      totalDebitMinor: 0,
+      totalCreditMinor: 0,
+      totalDebitSum: 0,
+      totalCreditSum: 0,
+    };
+    const totalDebitSum = defaultTotals.totalDebitSum;
+    const totalCreditSum = defaultTotals.totalCreditSum;
+    const totalDebitMinor = defaultTotals.totalDebitMinor;
+    const totalCreditMinor = defaultTotals.totalCreditMinor;
 
     const backupId = 'bck_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
     const createdAt = new Date().toISOString();
@@ -123,6 +140,7 @@ export class BackupService {
       totalCreditSum,
       totalDebitMinor,
       totalCreditMinor,
+      totalsByCurrency,
       keyFingerprint,
     };
 
