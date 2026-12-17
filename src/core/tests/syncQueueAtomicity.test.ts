@@ -5,6 +5,7 @@ import { googleDriveService } from '../services/googleDrive.service';
 import { tenantService } from '../services/TenantService';
 import { DATABASE_SCHEMA_VERSION } from '../database/schemaVersion';
 import { FinancialTransactionEngine } from '../services/transactionEngine.service';
+import { PendingSideEffectsWorker } from '../services/pendingSideEffects.worker';
 
 interface SyncQueueAtomicityResult {
   id: string;
@@ -134,6 +135,39 @@ export class SyncQueueAtomicityTestSuite {
         } finally {
           (syncEngine as any).enqueueMutation = originalEnqueue;
           await db.pendingSideEffects.where('sourceId').equals(entityId).delete();
+        }
+      });
+
+      // T-S7: Repeated failures retain the durable side effect and schedule a retry.
+      await runTest('T-S7', async () => {
+        const id = `${prefix}_retry_forever`;
+        const originalEnqueue = syncEngine.enqueueMutation;
+        const worker = new PendingSideEffectsWorker();
+        await db.pendingSideEffects.put({
+          id,
+          sourceType: 'transaction',
+          sourceId: `${prefix}_retry_transaction`,
+          effectType: 'SYNC_ENQUEUE',
+          payload: { action: 'CREATE', trx: { id: `${prefix}_retry_transaction` }, operationId: `${prefix}_retry_op` },
+          createdAt: new Date().toISOString(),
+          retries: 5,
+          lastError: 'previous failure',
+        });
+        try {
+          (syncEngine as any).enqueueMutation = async () => {
+            throw new Error('still offline');
+          };
+          await worker.processPendingSideEffects();
+          const retained = await db.pendingSideEffects.get(id);
+          if (!retained) throw new Error('T-S7 failed: side effect was discarded after five retries');
+          if (retained.retries !== 6) throw new Error(`T-S7 failed: expected retry 6, got ${retained.retries}`);
+          if (retained.lastError !== 'still offline') throw new Error('T-S7 failed: latest error was not retained');
+          if (!retained.nextAttemptAt || Date.parse(retained.nextAttemptAt) <= Date.now()) {
+            throw new Error('T-S7 failed: next retry was not scheduled in the future');
+          }
+        } finally {
+          (syncEngine as any).enqueueMutation = originalEnqueue;
+          await db.pendingSideEffects.delete(id);
         }
       });
 
