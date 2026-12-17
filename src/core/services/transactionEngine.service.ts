@@ -1013,6 +1013,7 @@ export class FinancialTransactionEngine {
     return {
       ...selected,
       totalTransactions: allAccounts.reduce((sum, account) => sum + (account.transactionCount || 0), 0),
+      currency: activeCurrency,
       byCurrency,
     };
   }
