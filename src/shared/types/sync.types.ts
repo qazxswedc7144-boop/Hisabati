@@ -82,7 +82,7 @@ export interface BackupMetadata {
   totalCreditSum: number;
   totalDebitMinor?: number;
   totalCreditMinor?: number;
-  /** Currency-separated backup totals; legacy scalar totals represent the default currency only. */
+  /** Currency-separated totals are authoritative; migrated legacy scalar decimal totals may be retained for old hash compatibility. */
   totalsByCurrency?: Partial<Record<CurrencyCode, {
     totalDebitSum: number;
     totalCreditSum: number;
