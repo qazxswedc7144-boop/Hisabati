@@ -19,7 +19,8 @@ export interface ValidatedFinancialAmount {
 export function validateAndResolveFinancialAmount(
   amount?: unknown,
   amountMinor?: unknown,
-  currency: CurrencyCode | string = 'YER'
+  currency: CurrencyCode | string = 'YER',
+  representation?: 'legacy-2dp'
 ): ValidatedFinancialAmount {
   // 1. Both missing or null
   if (amount === undefined && amountMinor === undefined) {
@@ -83,7 +84,7 @@ export function validateAndResolveFinancialAmount(
       if (amountNum < 0) {
         throw new RangeError('يرجى إدخال مبلغ موجب، ويتم تحديد الاتجاه بنوع العملية (مدين أو دائن)');
       }
-      assertDualMoneyRepresentation(amountNum, minorNum, currency);
+      assertDualMoneyRepresentation(amountNum, minorNum, currency, representation);
     }
 
     const derivedAmount = minorToDecimal(minorNum, currency);
