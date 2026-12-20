@@ -440,10 +440,14 @@ export class FinancialTransactionEngine {
     }
 
     if (!options?.isRemote) {
-      // enqueueSyncMutation persists a durable fallback when the sync queue is unavailable.
-      // If both queueing and fallback persistence fail, propagate the error rather than
-      // silently reporting a fully completed post-commit workflow.
-      await this.enqueueSyncMutation('transaction', trx.id, action, trx, trx.operationId);
+      try {
+        await this.enqueueSyncMutation('transaction', trx.id, action, trx, trx.operationId);
+      } catch (syncError) {
+        // The financial transaction has already committed. Never report it as a
+        // failed financial operation because a post-commit sync side effect failed.
+        // CREATE/UPDATE have a transactional outbox row; the worker will retry it.
+        console.error('[PostProcess] Financial record committed; sync intent requires recovery:', syncError);
+      }
     }
   }
 
