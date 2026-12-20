@@ -6,6 +6,7 @@ import { tenantService } from '../services/TenantService';
 import { DATABASE_SCHEMA_VERSION } from '../database/schemaVersion';
 import { FinancialTransactionEngine } from '../services/transactionEngine.service';
 import { PendingSideEffectsWorker } from '../services/pendingSideEffects.worker';
+import { AccountService } from '../services/account.service';
 
 interface SyncQueueAtomicityResult {
   id: string;
@@ -168,6 +169,39 @@ export class SyncQueueAtomicityTestSuite {
         } finally {
           (syncEngine as any).enqueueMutation = originalEnqueue;
           await db.pendingSideEffects.delete(id);
+        }
+      });
+
+      // T-S9: Account enqueue failures must be retained in the durable outbox.
+      await runTest('T-S9', async () => {
+        const entityId = `${prefix}_fallback_account`;
+        const operationId = `${prefix}_fallback_account_op`;
+        const originalEnqueue = syncEngine.enqueueMutation;
+        try {
+          (syncEngine as any).enqueueMutation = async () => {
+            throw new Error('simulated account sync failure');
+          };
+          await (new AccountService() as any).enqueueSyncMutation(
+            'account',
+            entityId,
+            'UPDATE',
+            { archived: 1 },
+            operationId
+          );
+          const fallback = await db.pendingSideEffects
+            .where('sourceId')
+            .equals(entityId)
+            .first();
+          if (!fallback) throw new Error('Account sync intent was not persisted');
+          if (fallback.sourceType !== 'account' || fallback.effectType !== 'SYNC_ENQUEUE') {
+            throw new Error('Unexpected account outbox record');
+          }
+          if (fallback.payload?.operationId !== operationId || fallback.payload?.action !== 'UPDATE') {
+            throw new Error('Account outbox payload did not preserve operation identity');
+          }
+        } finally {
+          (syncEngine as any).enqueueMutation = originalEnqueue;
+          await db.pendingSideEffects.where('sourceId').equals(entityId).delete();
         }
       });
 
