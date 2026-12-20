@@ -4,6 +4,39 @@ import { PendingSideEffect } from '@/shared/types';
 
 export class PendingSideEffectsWorker {
   private isProcessing = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * Schedule the next durable outbox attempt even when the app remains open.
+   * The timer is recalculated from persisted records, so reloads and failures
+   * cannot lose the retry schedule.
+   */
+  private async scheduleNextRun(): Promise<void> {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+
+    try {
+      const pending = await db.pendingSideEffects.toArray();
+      if (pending.length === 0) return;
+
+      const now = Date.now();
+      const nextDue = pending.reduce((earliest, item) => {
+        const due = item.nextAttemptAt ? Date.parse(item.nextAttemptAt) : now;
+        return Number.isFinite(due) ? Math.min(earliest, due) : earliest;
+      }, Number.POSITIVE_INFINITY);
+      const delay = Math.max(1_000, Math.min(nextDue - now, 24 * 60 * 60 * 1000));
+
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        void this.processPendingSideEffects();
+      }, delay);
+      (this.retryTimer as any).unref?.();
+    } catch (error) {
+      console.warn('[PendingSideEffectsWorker] Could not schedule next retry:', error);
+    }
+  }
 
   /**
    * Process all pending side effects in chronological order.
@@ -71,6 +104,7 @@ export class PendingSideEffectsWorker {
       console.warn('[PendingSideEffectsWorker] Error processing pending side effects:', error);
     } finally {
       this.isProcessing = false;
+      await this.scheduleNextRun();
     }
 
     return processedCount;
