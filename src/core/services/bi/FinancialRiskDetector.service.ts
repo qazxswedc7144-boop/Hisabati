@@ -6,7 +6,7 @@ import {
   fromMinorUnits,
   computeAccountMetricsFromTransactions,
 } from '@/core/utils/financial';
-import { getCurrencyDecimals } from '@/core/money/currency';
+import { getCurrencyDecimals, getCurrencyConfig } from '@/core/money/currency';
 import { financialHealthEngine } from './FinancialHealthEngine.service';
 
 import { settingsRepository } from '@/core/repositories/settings.repository';
@@ -99,7 +99,7 @@ export class FinancialRiskDetector {
               category: 'CONCENTRATION',
               severity: isCritical ? 'CRITICAL' : 'HIGH',
               titleAr: `تركز مالي مرتفع على حساب: ${acc.name}`,
-              descriptionAr: `يمثل هذا الحساب ${ratio.toFixed(1)}% من إجمالي المستحقات والديون المترتبة لك، بمبلغ ${fromMinorUnits(balanceMinor, decimals).toLocaleString('ar-EG')} ر.ي.`,
+              descriptionAr: `يمثل هذا الحساب ${ratio.toFixed(1)}% من إجمالي المستحقات والديون المترتبة لك، بمبلغ ${fromMinorUnits(balanceMinor, decimals).toLocaleString('ar-EG')} ${getCurrencyConfig(activeCurrency).symbolAr}.`,
               recommendationAr: `ينصح بتجميد السحب الآجل مؤقتاً لهذا الحساب وتقسيم مبالغ السداد إلى أقساط سريعة لتخفيف مخاطر التعثر.`,
               affectedAccountId: acc.id,
               affectedAccountName: acc.name,
@@ -137,7 +137,7 @@ export class FinancialRiskDetector {
               category: 'STAGNANCY',
               severity: isHigh ? 'HIGH' : 'MEDIUM',
               titleAr: `حساب راكد دون سداد منذ ${daysSincePayment} يوم`,
-              descriptionAr: `لم يسجل العميل (${acc.name}) أي عملية سداد منذ تاريخ ${lastActivityDate}، والمبلغ المستحق ${fromMinorUnits(balanceMinor, decimals).toLocaleString('ar-EG')} ر.ي.`,
+              descriptionAr: `لم يسجل العميل (${acc.name}) أي عملية سداد منذ تاريخ ${lastActivityDate}، والمبلغ المستحق ${fromMinorUnits(balanceMinor, decimals).toLocaleString('ar-EG')} ${getCurrencyConfig(activeCurrency).symbolAr}.`,
               recommendationAr: `إرسال كشف حساب فوري عبر واتساب أو الاتصال المباشر لطلب تسوية فورية وتجنب انتقال الدين للشطب.`,
               affectedAccountId: acc.id,
               affectedAccountName: acc.name,
