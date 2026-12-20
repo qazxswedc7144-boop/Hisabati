@@ -613,23 +613,34 @@ export class AccountService {
         )
         .first();
 
-      if (!pending) {
-        await db.pendingSideEffects.add({
-          id: 'pse_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10),
-          sourceType: entityType,
-          sourceId: entityId,
-          effectType: 'SYNC_ENQUEUE',
-          payload: { action: operation, account: payload, operationId },
-          createdAt: new Date().toISOString(),
-          retries: 0,
-          lastError: enqueueError?.message || String(enqueueError),
+      try {
+        if (!pending) {
+          await db.pendingSideEffects.add({
+            id: 'pse_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10),
+            sourceType: entityType,
+            sourceId: entityId,
+            effectType: 'SYNC_ENQUEUE',
+            payload: { action: operation, account: payload, operationId },
+            createdAt: new Date().toISOString(),
+            retries: 0,
+            lastError: enqueueError?.message || String(enqueueError),
+          });
+        }
+
+        // Kick the worker immediately; it persists a backoff timer if the
+        // underlying sync queue remains unavailable.
+        const { processPendingSideEffects } = await import('./pendingSideEffects.worker');
+        void processPendingSideEffects();
+      } catch (fallbackError) {
+        // The account write has already committed. Do not misreport it as
+        // rolled back; emit a critical diagnostic for recovery/monitoring.
+        console.error('[AccountSync] Account committed but durable sync fallback failed:', {
+          entityId,
+          operation,
+          enqueueError,
+          fallbackError,
         });
       }
-
-      // Kick the worker immediately; it persists a backoff timer if the
-      // underlying sync queue remains unavailable.
-      const { processPendingSideEffects } = await import('./pendingSideEffects.worker');
-      void processPendingSideEffects();
     }
   }
 }
