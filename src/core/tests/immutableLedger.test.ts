@@ -160,6 +160,47 @@ export const ImmutableLedgerTestSuite = {
       const reversalCount = await db.transactions.filter(t => t.reversalOfTransactionId === reverseSource.id).count();
       addResult(19, 'REV-003: العكس المتكرر idempotent ولا ينشئ قيداً ثانياً', repeatedReversal.id === reversingEntry.id && reversalCount === 1);
 
+      // Idempotent retry must reject a linked-but-corrupted reversal instead of returning it.
+      const idempotencyCorruptions: Array<{ label: string; mutateSource?: Record<string, unknown>; mutateReversal?: Record<string, unknown> }> = [
+        { label: 'source status', mutateSource: { status: 'posted' } },
+        { label: 'reversal status', mutateReversal: { status: 'draft' } },
+        { label: 'account link', mutateReversal: { accountId: 'missing_reversal_account' } },
+        { label: 'opposite type', mutateReversal: { type: 'debit' } },
+        { label: 'currency', mutateReversal: { currency: 'SAR' } },
+        { label: 'minor amount', mutateReversal: { amountMinor: 251 } },
+        { label: 'decimal amount', mutateReversal: { amount: 251 } },
+      ];
+      const corruptedFixtureIds: string[] = [];
+      let allCorruptionsRejected = true;
+      for (const corruption of idempotencyCorruptions) {
+        const fixtureSource = await transactionEngine.createTransaction({
+          accountId: testAccountId, type: 'debit', amount: 25, status: 'posted',
+          date: '2026-01-02', operationId: `rev003_idempotency_${corruption.label.replace(/ /g, '_')}_${Date.now()}`,
+        }, reverseActor);
+        const fixtureReversal = await transactionEngine.reverseTransaction(fixtureSource.id, 'fixture for idempotency integrity', reverseActor);
+        corruptedFixtureIds.push(fixtureSource.id, fixtureReversal.id);
+        if (corruption.mutateSource) {
+          await db.transactions.update(fixtureSource.id, corruption.mutateSource as any);
+        }
+        if (corruption.mutateReversal) {
+          await db.transactions.update(fixtureReversal.id, corruption.mutateReversal as any);
+        }
+        const reversalRowsBeforeRetry = await db.transactions.filter(t => t.reversalOfTransactionId === fixtureSource.id).count();
+        let retryRejected = false;
+        try {
+          await transactionEngine.reverseTransaction(fixtureSource.id, 'integrity retry must fail closed', reverseActor);
+        } catch {
+          retryRejected = true;
+        }
+        const reversalRowsAfterRetry = await db.transactions.filter(t => t.reversalOfTransactionId === fixtureSource.id).count();
+        if (!retryRejected || reversalRowsBeforeRetry !== 1 || reversalRowsAfterRetry !== 1) {
+          allCorruptionsRejected = false;
+        }
+      }
+      addResult(26, 'REV-003: رفض إعادة العكس عند فساد حالة المصدر أو رابط/حالة/حساب/نوع/عملة/مبلغ القيد العكسي', allCorruptionsRejected);
+      await db.transactions.bulkDelete(corruptedFixtureIds);
+      await transactionEngine.recalculateAccountBalance(testAccountId, 'YER');
+
       // REV-002 + REV-003: reversing a marked legacy row must preserve its exact historical decimal pair.
       const legacyReverseSource = await transactionEngine.createTransaction({
         accountId: testAccountId, type: 'debit', amount: 250, status: 'posted',
