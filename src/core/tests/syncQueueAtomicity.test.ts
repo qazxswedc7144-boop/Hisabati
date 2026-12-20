@@ -166,6 +166,9 @@ export class SyncQueueAtomicityTestSuite {
           if (!retained.nextAttemptAt || Date.parse(retained.nextAttemptAt) <= Date.now()) {
             throw new Error('T-S7 failed: next retry was not scheduled in the future');
           }
+          if (!(worker as any).retryTimer) {
+            throw new Error('T-S7 failed: worker did not schedule an in-session retry timer');
+          }
         } finally {
           (syncEngine as any).enqueueMutation = originalEnqueue;
           await db.pendingSideEffects.delete(id);
