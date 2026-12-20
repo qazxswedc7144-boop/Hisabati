@@ -24,7 +24,8 @@ export class PendingSideEffectsWorker {
       const now = Date.now();
       const nextDue = pending.reduce((earliest, item) => {
         const due = item.nextAttemptAt ? Date.parse(item.nextAttemptAt) : now;
-        return Number.isFinite(due) ? Math.min(earliest, due) : earliest;
+        // Invalid legacy retry timestamps are treated as due now, not lost.
+        return Number.isFinite(due) ? Math.min(earliest, due) : Math.min(earliest, now);
       }, Number.POSITIVE_INFINITY);
       const delay = Math.max(1_000, Math.min(nextDue - now, 24 * 60 * 60 * 1000));
 
