@@ -601,8 +601,35 @@ export class AccountService {
     try {
       const { syncEngine } = await import('./syncEngine.service');
       await syncEngine.enqueueMutation(entityType, entityId, operation, payload, operationId);
-    } catch {
-      // Non-blocking safeguard
+    } catch (enqueueError: any) {
+      // Account mutations are already committed at this point. Preserve their
+      // sync intent durably instead of swallowing the failure.
+      const pending = await db.pendingSideEffects
+        .filter(item =>
+          item.effectType === 'SYNC_ENQUEUE' &&
+          item.sourceType === entityType &&
+          item.sourceId === entityId &&
+          item.payload?.operationId === operationId
+        )
+        .first();
+
+      if (!pending) {
+        await db.pendingSideEffects.add({
+          id: 'pse_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10),
+          sourceType: entityType,
+          sourceId: entityId,
+          effectType: 'SYNC_ENQUEUE',
+          payload: { action: operation, account: payload, operationId },
+          createdAt: new Date().toISOString(),
+          retries: 0,
+          lastError: enqueueError?.message || String(enqueueError),
+        });
+      }
+
+      // Kick the worker immediately; it persists a backoff timer if the
+      // underlying sync queue remains unavailable.
+      const { processPendingSideEffects } = await import('./pendingSideEffects.worker');
+      void processPendingSideEffects();
     }
   }
 }
