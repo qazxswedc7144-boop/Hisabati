@@ -611,17 +611,67 @@ export class FinancialTransactionEngine {
       const source = await txTable.get(id) as Transaction | undefined;
       if (!source) throw new Error('القيد الأصلي غير موجود');
 
-      const existingReversal = await txTable.filter((row: Transaction) => row.reversalOfTransactionId === id).first() as Transaction | undefined;
+      const linkedReversals = await txTable.filter((row: Transaction) => row.reversalOfTransactionId === id).toArray() as Transaction[];
       if (source.reversalTransactionId) {
-        if (existingReversal && existingReversal.id === source.reversalTransactionId) {
-          reversal = existingReversal;
-          sourceAfter = source;
-          accountAfter = await transaction.table('accounts').get(source.accountId);
-          return;
+        if (source.status !== 'reversed' || linkedReversals.length !== 1) {
+          throw new Error('حالة عكس القيد غير متسقة؛ يلزم فحص سجل التدقيق قبل المتابعة');
         }
-        throw new Error('حالة عكس القيد غير متسقة؛ يلزم فحص سجل التدقيق قبل المتابعة');
+        const existingReversal = linkedReversals[0];
+        if (!existingReversal || existingReversal.id !== source.reversalTransactionId) {
+          throw new Error('رابط القيد العكسي لا يطابق السجل المرتبط؛ رُفضت إعادة العملية لحماية الدفتر');
+        }
+
+        const sourceAccount = await transaction.table('accounts').get(source.accountId) as Account | undefined;
+        if (!sourceAccount) throw new Error('الحساب المرتبط بالقيد الأصلي غير موجود؛ رُفضت إعادة العملية');
+        if (existingReversal.accountId !== source.accountId) {
+          throw new Error('حساب القيد العكسي لا يطابق حساب القيد الأصلي؛ رُفضت إعادة العملية');
+        }
+        if (existingReversal.status !== 'posted' || existingReversal.reversalOfTransactionId !== source.id) {
+          throw new Error('حالة أو رابط القيد العكسي غير صالح؛ رُفضت إعادة العملية');
+        }
+        const expectedType = source.type === 'debit' ? 'credit' : source.type === 'credit' ? 'debit' : undefined;
+        if (!expectedType || existingReversal.type !== expectedType) {
+          throw new Error('نوع القيد العكسي لا يعاكس نوع القيد الأصلي؛ رُفضت إعادة العملية');
+        }
+
+        const settings = await transaction.table('settings').get('currency');
+        const sourceCurrency = resolveRequiredCurrency({
+          transactionCurrency: source.currency,
+          accountCurrency: sourceAccount.currency,
+          systemCurrency: settings?.value || 'YER',
+        });
+        const reversalCurrency = resolveRequiredCurrency({
+          transactionCurrency: existingReversal.currency,
+          accountCurrency: sourceAccount.currency,
+          systemCurrency: settings?.value || 'YER',
+        });
+        if (sourceCurrency !== reversalCurrency || (sourceAccount.currency && sourceCurrency !== sourceAccount.currency)) {
+          throw new Error('عملة القيد العكسي لا تطابق عملة القيد الأصلي والحساب؛ رُفضت إعادة العملية');
+        }
+
+        const sourceAmountMinor = source.amountMinor ?? decimalToMinor(source.amount, sourceCurrency);
+        const reversalAmountMinor = existingReversal.amountMinor ?? decimalToMinor(existingReversal.amount, reversalCurrency);
+        if (!isValidMinorUnit(sourceAmountMinor) || sourceAmountMinor <= 0 ||
+            !isValidMinorUnit(reversalAmountMinor) || reversalAmountMinor !== sourceAmountMinor) {
+          throw new Error('المبلغ بوحداته الصغرى غير متطابق بين القيدين؛ رُفضت إعادة العملية');
+        }
+        try {
+          assertDualMoneyRepresentation(source.amount, sourceAmountMinor, sourceCurrency, source.moneyRepresentation);
+          assertDualMoneyRepresentation(existingReversal.amount, reversalAmountMinor, reversalCurrency, existingReversal.moneyRepresentation);
+        } catch {
+          throw new Error('التمثيل المالي العشري للقيدين غير صالح؛ رُفضت إعادة العملية');
+        }
+        if (existingReversal.amount !== source.amount ||
+            existingReversal.moneyRepresentation !== source.moneyRepresentation) {
+          throw new Error('التمثيل المالي للقيد العكسي لا يطابق الأصل؛ رُفضت إعادة العملية');
+        }
+
+        reversal = existingReversal;
+        sourceAfter = source;
+        accountAfter = sourceAccount;
+        return;
       }
-      if (existingReversal) throw new Error('يوجد قيد عكسي مرتبط دون رابط على القيد الأصلي');
+      if (linkedReversals.length > 0) throw new Error('يوجد قيد عكسي مرتبط دون رابط على القيد الأصلي');
       const sourceStatus = source.status || 'posted';
       if (sourceStatus !== 'posted') throw new Error('يمكن عكس القيود المرحلة (POSTED) فقط');
 
