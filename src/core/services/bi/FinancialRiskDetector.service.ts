@@ -157,7 +157,7 @@ export class FinancialRiskDetector {
         category: 'LIQUIDITY',
         severity: 'HIGH',
         titleAr: 'عجز في صافي المركز المالي',
-        descriptionAr: `إجمالي الديون والالتزامات عليك (${healthSummary.totalPayables.toLocaleString('ar-EG')} ر.ي) تفوق إجمالي مستحقاتك (${healthSummary.totalReceivables.toLocaleString('ar-EG')} ر.ي).`,
+        descriptionAr: `إجمالي الديون والالتزامات عليك (${healthSummary.totalPayables.toLocaleString('ar-EG')} ${getCurrencyConfig(activeCurrency).symbolAr}) تفوق إجمالي مستحقاتك (${healthSummary.totalReceivables.toLocaleString('ar-EG')} ${getCurrencyConfig(activeCurrency).symbolAr}).`,
         recommendationAr: 'ينصح بالتركيز الفوري على تحصيل الديون القائمة وتقنين النفقات والالتزامات الخارجية حتى استعادة التوازن.',
         metricValue: healthSummary.netPosition,
         threshold: 0,
