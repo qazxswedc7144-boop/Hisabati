@@ -203,6 +203,52 @@ export async function runBITests(): Promise<BITestSuiteSummary> {
     assert(analysis.netCashFlow === 400, `Expected 400 net cash flow, got ${analysis.netCashFlow}`);
   });
 
+  // REV-001: Legacy cash-flow rows inherit currency from their account, not system settings.
+  await test('REV-001-CF-LEGACY: Cash flow resolves missing transaction currency from account currency', async () => {
+    const previousCurrency = await db.settings.get('currency');
+    const account: Account = {
+      ...createMockAccount('rev001-cf-sar', 'حساب تدفق SAR'),
+      currency: 'SAR',
+    };
+    await db.accounts.put(account);
+    await db.settings.put({
+      id: 'currency',
+      key: 'currency',
+      value: 'YER',
+      updatedAt: new Date().toISOString(),
+    });
+    try {
+      const legacyTx = {
+        ...createMockTx('rev001-cf-legacy', account.id, 1.25, 'credit', 1),
+        currency: undefined,
+        amountMinor: undefined,
+      } as Transaction;
+      const analysis = await cashFlowAnalyzer.analyze('daily', [legacyTx]);
+      assert(analysis.totalInflow === 1.25, `Expected legacy SAR inflow 1.25, got ${analysis.totalInflow}`);
+    } finally {
+      if (previousCurrency) await db.settings.put(previousCurrency);
+      else await db.settings.delete('currency');
+      await db.accounts.delete(account.id);
+    }
+  });
+
+  // REV-001: Risk alerts must use the selected ledger currency symbol.
+  await test('REV-001-RISK-CURRENCY: SAR concentration and stagnancy alerts use SAR symbol', async () => {
+    const account: Account = {
+      ...createMockAccount('rev001-risk-sar', 'حساب مخاطر SAR'),
+      currency: 'SAR',
+    };
+    const tx = createMockTx('rev001-risk-tx', account.id, 1250.50, 'debit', 70);
+    const alerts = await financialRiskDetector.detectRisks([tx], [account]);
+    const relevant = alerts.filter(alert => alert.category === 'CONCENTRATION' || alert.category === 'STAGNANCY');
+    assert(relevant.some(alert => alert.category === 'CONCENTRATION'), 'Expected SAR concentration alert');
+    assert(relevant.some(alert => alert.category === 'STAGNANCY'), 'Expected SAR stagnancy alert');
+    for (const alert of relevant) {
+      assert(alert.descriptionAr.includes('ر.س'), `${alert.category} alert must display SAR symbol: ${alert.descriptionAr}`);
+      assert(!alert.descriptionAr.includes('ر.ي'), `${alert.category} alert must not display YER symbol`);
+    }
+  });
+
   // 6. FinancialRiskDetector: Concentration Risk
   await test('6. Risk Detector: Identifies high concentration risk (>35% of total receivables)', async () => {
     const accBig = createMockAccount('acc-big', 'شركة الفخامة');
