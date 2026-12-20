@@ -238,11 +238,17 @@ export async function runBITests(): Promise<BITestSuiteSummary> {
       ...createMockAccount('rev001-risk-sar', 'حساب مخاطر SAR'),
       currency: 'SAR',
     };
+    const supplier: Account = {
+      ...createMockAccount('rev001-risk-sar-supplier', 'مورد SAR'),
+      currency: 'SAR',
+    };
     const tx = createMockTx('rev001-risk-tx', account.id, 1250.50, 'debit', 70);
-    const alerts = await financialRiskDetector.detectRisks([tx], [account]);
-    const relevant = alerts.filter(alert => alert.category === 'CONCENTRATION' || alert.category === 'STAGNANCY');
+    const payableTx = createMockTx('rev001-risk-payable-tx', supplier.id, 3000, 'credit', 5);
+    const alerts = await financialRiskDetector.detectRisks([tx, payableTx], [account, supplier]);
+    const relevant = alerts.filter(alert => alert.category === 'CONCENTRATION' || alert.category === 'STAGNANCY' || alert.category === 'LIQUIDITY');
     assert(relevant.some(alert => alert.category === 'CONCENTRATION'), 'Expected SAR concentration alert');
     assert(relevant.some(alert => alert.category === 'STAGNANCY'), 'Expected SAR stagnancy alert');
+    assert(relevant.some(alert => alert.category === 'LIQUIDITY'), 'Expected SAR liquidity alert');
     for (const alert of relevant) {
       assert(alert.descriptionAr.includes('ر.س'), `${alert.category} alert must display SAR symbol: ${alert.descriptionAr}`);
       assert(!alert.descriptionAr.includes('ر.ي'), `${alert.category} alert must not display YER symbol`);
