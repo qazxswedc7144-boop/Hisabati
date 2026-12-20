@@ -604,16 +604,16 @@ export class AccountService {
     } catch (enqueueError: any) {
       // Account mutations are already committed at this point. Preserve their
       // sync intent durably instead of swallowing the failure.
-      const pending = await db.pendingSideEffects
-        .filter(item =>
-          item.effectType === 'SYNC_ENQUEUE' &&
-          item.sourceType === entityType &&
-          item.sourceId === entityId &&
-          item.payload?.operationId === operationId
-        )
-        .first();
-
       try {
+        const pending = await db.pendingSideEffects
+          .filter(item =>
+            item.effectType === 'SYNC_ENQUEUE' &&
+            item.sourceType === entityType &&
+            item.sourceId === entityId &&
+            item.payload?.operationId === operationId
+          )
+          .first();
+
         if (!pending) {
           await db.pendingSideEffects.add({
             id: 'pse_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10),
