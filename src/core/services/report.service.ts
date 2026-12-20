@@ -66,9 +66,23 @@ type AccountFinancial = Account & {
  * If an account has fractional transactions, enforces 2 decimal places to prevent truncation.
  */
 const resolveReportDecimals = async (
-  options?: { transactions?: Transaction[]; hasFractions?: boolean }
+  options?: { transactions?: Transaction[]; accounts?: Account[]; hasFractions?: boolean }
 ): Promise<{ currency: CurrencyCode; decimals: number }> => {
-  const activeCurrency = (await settingsRepository.get<CurrencyCode>('currency', 'YER')) || 'YER';
+  // Scalar report fields cannot safely combine different ledger currencies.
+  const systemCurrency = (await settingsRepository.get<CurrencyCode>('currency', 'YER')) || 'YER';
+  const accountCurrencyById = new Map(
+    (options?.accounts || []).map(account => [account.id, account.currency || systemCurrency])
+  );
+  const currencies = new Set<CurrencyCode>([
+    ...(options?.accounts || []).map(account => account.currency || systemCurrency),
+    ...(options?.transactions || []).map(transaction =>
+      transaction.currency || accountCurrencyById.get(transaction.accountId) || systemCurrency
+    ),
+  ]);
+  if (currencies.size > 1) {
+    throw new Error('[Financial Safety] Reports cannot combine accounts or transactions with different currencies; select one currency at a time.');
+  }
+  const activeCurrency = currencies.values().next().value || systemCurrency;
   const currencyDecimals = getCurrencyDecimals(activeCurrency);
   const hasFractions = Boolean(
     options?.hasFractions ||
@@ -213,7 +227,7 @@ export class ReportService {
       accountId
     );
 
-    const { decimals } = await resolveReportDecimals({ transactions: allTransactions });
+    const { decimals } = await resolveReportDecimals({ transactions: allTransactions, accounts: [account] });
 
     const getTrxAmountMinor = (trx: Transaction): number => {
       const factor = Math.pow(10, decimals);
@@ -362,7 +376,7 @@ export class ReportService {
     // Phase 2 Fix: Filter for POSTED transactions only for financial summary
     const periodTransactions = allPeriodTransactions.filter(trx => (trx.status || 'posted') === 'posted');
 
-    const { decimals } = await resolveReportDecimals({ transactions: periodTransactions });
+    const { currency, decimals } = await resolveReportDecimals({ transactions: periodTransactions, accounts });
 
     let periodDebitMinor = 0;
     let periodCreditMinor = 0;
@@ -440,6 +454,7 @@ export class ReportService {
       dateRange,
       preset,
       generatedAt: new Date().toISOString(),
+      currency,
       totalDebit: fromMinorUnits(periodDebitMinor, decimals),
       totalCredit: fromMinorUnits(periodCreditMinor, decimals),
       netBalance: fromMinorUnits(
@@ -470,11 +485,8 @@ export class ReportService {
   public async getReceivablesReport(
     options: AccountsReportFilterOptions = {}
   ): Promise<ReceivablesReport> {
-    const { decimals } = await resolveReportDecimals();
-
-    const accounts = await accountRepository.getAll(
-      options.includeArchived ?? false
-    );
+    const accounts = await accountRepository.getAll(options.includeArchived ?? false);
+    const { currency, decimals } = await resolveReportDecimals({ accounts });
 
     // All active/eligible receivable accounts (balance > 0)
     const allReceivableAccounts = accounts.filter(
@@ -552,6 +564,7 @@ export class ReportService {
 
     return {
       generatedAt: new Date().toISOString(),
+      currency,
       totalAmount,
       totalAmountMinor,
       accountsCount: items.length,
@@ -675,6 +688,7 @@ export class ReportService {
     ]);
 
     return {
+      currency: receivablesReport.currency,
       topDebtors: receivablesReport.items.slice(0, limit),
       topCreditors: payablesReport.items.slice(0, limit),
     };

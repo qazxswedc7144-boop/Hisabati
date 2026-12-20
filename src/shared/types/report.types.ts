@@ -1,4 +1,4 @@
-import { DateRange } from './common.types';
+import { DateRange, CurrencyCode } from './common.types';
 import { Account } from './account.types';
 import { Transaction, TransactionType } from './transaction.types';
 
@@ -59,6 +59,7 @@ export interface DailyFinancialMetric {
 }
 
 export interface FinancialSummaryReport {
+  currency?: CurrencyCode;
   dateRange: DateRange;
   preset: DatePreset;
   generatedAt: string;
@@ -91,6 +92,7 @@ export interface ReceivablesReportItem {
 }
 
 export interface ReceivablesReport {
+  currency?: CurrencyCode;
   generatedAt: string;
   totalAmount: number;
   totalAmountMinor?: number;
@@ -111,6 +113,7 @@ export interface PayablesReportItem {
 }
 
 export interface PayablesReport {
+  currency?: CurrencyCode;
   generatedAt: string;
   totalAmount: number;
   totalAmountMinor?: number;
@@ -122,6 +125,7 @@ export interface PayablesReport {
 }
 
 export interface TopAccountsReport {
+  currency?: CurrencyCode;
   topDebtors: ReceivablesReportItem[];
   topCreditors: PayablesReportItem[];
 }

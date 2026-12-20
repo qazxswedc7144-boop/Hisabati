@@ -31,6 +31,7 @@ export class AIContextService {
           netBalance: net.netBalance,
           totalReceivables: net.totalDebit,
           totalPayables: net.totalCredit,
+          currency: net.currency,
         });
       }
       case 'GET_ACCOUNT_BALANCE': {
@@ -70,6 +71,7 @@ export class AIContextService {
           totalCredit: summary.totalCredit,
           netBalance: summary.netBalance,
           totalTransactions: summary.totalTransactions,
+          currency: summary.currency,
         };
       }
       default:
