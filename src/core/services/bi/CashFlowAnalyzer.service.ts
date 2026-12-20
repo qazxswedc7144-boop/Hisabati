@@ -61,14 +61,20 @@ export class CashFlowAnalyzer {
         .toArray();
     }
 
-    // Cash-flow figures are scalar. Never combine transactions with different
-    // currency scales; use their explicit currency when supplied, else system default.
-    const transactionCurrencies = new Set(transactions.map(transaction => transaction.currency).filter(Boolean));
+    // Resolve legacy rows using their account currency before applying the system default.
+    // Scalar cash-flow totals must never mix currencies or infer a legacy row from the wrong system setting.
+    const systemCurrency = (await settingsRepository.get<CurrencyCode>('currency', 'YER')) || 'YER';
+    const accounts = await db.accounts.toArray();
+    const accountCurrencyById = new Map(accounts.map(account => [account.id, account.currency || systemCurrency]));
+    const transactionCurrencies = new Set<CurrencyCode>(
+      transactions.map(transaction =>
+        (transaction.currency || accountCurrencyById.get(transaction.accountId) || systemCurrency) as CurrencyCode
+      )
+    );
     if (transactionCurrencies.size > 1) {
       throw new Error('[Financial Safety] Cash-flow analysis cannot combine transactions with different currencies; analyze one currency at a time.');
     }
-    const activeCurrency = (transactionCurrencies.values().next().value as CurrencyCode | undefined)
-      || await settingsRepository.get<CurrencyCode>('currency', 'YER') || 'YER';
+    const activeCurrency = transactionCurrencies.values().next().value || systemCurrency;
     const decimals = getCurrencyDecimals(activeCurrency);
 
     // Sort transactions chronologically (oldest to newest)
