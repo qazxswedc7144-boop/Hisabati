@@ -419,7 +419,15 @@ export class FinancialTransactionEngine {
   /**
    * Helper for side-effects after transaction persistence
    */
-  private async postProcessTransaction(trx: Transaction, action: 'CREATE' | 'UPDATE', actor: AuditActor, account?: Account, options?: { isRemote?: boolean }) {
+  private async postProcessTransaction(
+    trx: Transaction,
+    action: 'CREATE' | 'UPDATE',
+    actor: AuditActor,
+    account?: Account,
+    options?: { isRemote?: boolean },
+    syncOperationId?: string,
+    propagateSyncFailure = false
+  ) {
     try {
       if (account) {
         await auditTrailService.log({
@@ -444,11 +452,10 @@ export class FinancialTransactionEngine {
 
     if (!options?.isRemote) {
       try {
-        await this.enqueueSyncMutation('transaction', trx.id, action, trx, trx.operationId);
+        await this.enqueueSyncMutation('transaction', trx.id, action, trx, syncOperationId || trx.operationId);
       } catch (syncError) {
-        // The financial transaction has already committed. Never report it as a
-        // failed financial operation because a post-commit sync side effect failed.
-        // CREATE/UPDATE have a transactional outbox row; the worker will retry it.
+        if (propagateSyncFailure) throw syncError;
+        // The financial transaction has already committed; the durable outbox worker retries the intent.
         console.error('[PostProcess] Financial record committed; sync intent requires recovery:', syncError);
       }
     }
@@ -782,13 +789,14 @@ export class FinancialTransactionEngine {
         currentActor,
         accountAfter,
         undefined,
-        `${reversalOperationId}_source_update`
+        `${reversalOperationId}_source_update`,
+        true
       );
     } catch (error) {
       postCommitErrors.push(error);
     }
     try {
-      await this.postProcessTransaction(reversal, 'CREATE', currentActor, accountAfter);
+      await this.postProcessTransaction(reversal, 'CREATE', currentActor, accountAfter, undefined, undefined, true);
     } catch (error) {
       postCommitErrors.push(error);
     }
