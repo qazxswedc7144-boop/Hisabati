@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { db } from '../database/db';
 import { transactionEngine } from '../services/transactionEngine.service';
 import { integrityService } from '../services/integrity.service';
+import { syncEngine } from '../services/syncEngine.service';
 import { tenantService } from '../services/TenantService';
 import { Transaction, TransactionStatus } from '@/shared/types';
 
@@ -132,6 +133,236 @@ export const ImmutableLedgerTestSuite = {
       const balAfterDoublePost = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
       addResult(10, 'إعادة الترحيل (POST) لعملية مرحلة لا يضاعف الرصيد', balBeforeDoublePost === balAfterDoublePost);
 
+      // REV-003: A posted entry is reversed by a linked opposite posted entry.
+      const balanceBeforeReverseSource = (await db.accounts.get(testAccountId))?.currentBalanceMinor || 0;
+      const reverseSource = await transactionEngine.createTransaction({
+        accountId: testAccountId, type: 'debit', amount: 250, status: 'posted',
+        date: '2026-01-02', operationId: 'rev003_source_' + Date.now(),
+      });
+      const reverseActor = { id: 'rev003_owner', name: 'REV003 Owner', role: 'owner' as const };
+      const reversingEntry = await transactionEngine.reverseTransaction(reverseSource.id, 'تصحيح قيد تجريبي', reverseActor);
+      const sourceAfterReverse = await db.transactions.get(reverseSource.id);
+      const afterReverse = await db.accounts.get(testAccountId);
+      const reversalInvariant = Boolean(
+        sourceAfterReverse?.status === 'reversed' &&
+        sourceAfterReverse.reversalTransactionId === reversingEntry.id &&
+        reversingEntry.reversalOfTransactionId === reverseSource.id &&
+        reversingEntry.type === 'credit' && reversingEntry.status === 'posted' &&
+        afterReverse?.currentBalanceMinor === balanceBeforeReverseSource
+      );
+      addResult(18, 'REV-003: إنشاء قيد معاكس مرتبط يحافظ على الأصل ويعيد صافي الرصيد', reversalInvariant,
+        JSON.stringify({ sourceStatus: sourceAfterReverse?.status, sourceLink: sourceAfterReverse?.reversalTransactionId,
+          reversalId: reversingEntry.id, reversalLink: reversingEntry.reversalOfTransactionId,
+          reversalType: reversingEntry.type, reversalStatus: reversingEntry.status,
+          balanceBeforeSource: balanceBeforeReverseSource, balanceAfter: afterReverse?.currentBalanceMinor }));
+
+      const repeatedReversal = await transactionEngine.reverseTransaction(reverseSource.id, 'طلب مكرر', reverseActor);
+      const reversalCount = await db.transactions.filter(t => t.reversalOfTransactionId === reverseSource.id).count();
+      addResult(19, 'REV-003: العكس المتكرر idempotent ولا ينشئ قيداً ثانياً', repeatedReversal.id === reversingEntry.id && reversalCount === 1);
+
+      // Idempotent retry must reject a linked-but-corrupted reversal instead of returning it.
+      const idempotencyCorruptions: Array<{ label: string; mutateSource?: Record<string, unknown>; mutateReversal?: Record<string, unknown> }> = [
+        { label: 'source status', mutateSource: { status: 'posted' } },
+        { label: 'reversal status', mutateReversal: { status: 'draft' } },
+        { label: 'account link', mutateReversal: { accountId: 'missing_reversal_account' } },
+        { label: 'opposite type', mutateReversal: { type: 'debit' } },
+        { label: 'currency', mutateReversal: { currency: 'SAR' } },
+        { label: 'minor amount', mutateReversal: { amountMinor: 251 } },
+        { label: 'decimal amount', mutateReversal: { amount: 251 } },
+      ];
+      const corruptedFixtureIds: string[] = [];
+      let allCorruptionsRejected = true;
+      for (const corruption of idempotencyCorruptions) {
+        const fixtureSource = await transactionEngine.createTransaction({
+          accountId: testAccountId, type: 'debit', amount: 25, status: 'posted',
+          date: '2026-01-02', operationId: `rev003_idempotency_${corruption.label.replace(/ /g, '_')}_${Date.now()}`,
+        }, reverseActor);
+        const fixtureReversal = await transactionEngine.reverseTransaction(fixtureSource.id, 'fixture for idempotency integrity', reverseActor);
+        corruptedFixtureIds.push(fixtureSource.id, fixtureReversal.id);
+        if (corruption.mutateSource) {
+          await db.transactions.update(fixtureSource.id, corruption.mutateSource as any);
+        }
+        if (corruption.mutateReversal) {
+          await db.transactions.update(fixtureReversal.id, corruption.mutateReversal as any);
+        }
+        const reversalRowsBeforeRetry = await db.transactions.filter(t => t.reversalOfTransactionId === fixtureSource.id).count();
+        let retryRejected = false;
+        try {
+          await transactionEngine.reverseTransaction(fixtureSource.id, 'integrity retry must fail closed', reverseActor);
+        } catch {
+          retryRejected = true;
+        }
+        const reversalRowsAfterRetry = await db.transactions.filter(t => t.reversalOfTransactionId === fixtureSource.id).count();
+        if (!retryRejected || reversalRowsBeforeRetry !== 1 || reversalRowsAfterRetry !== 1) {
+          allCorruptionsRejected = false;
+        }
+      }
+      addResult(26, 'REV-003: رفض إعادة العكس عند فساد حالة المصدر أو رابط/حالة/حساب/نوع/عملة/مبلغ القيد العكسي', allCorruptionsRejected);
+      await db.transactions.bulkDelete(corruptedFixtureIds);
+      await transactionEngine.recalculateAccountBalance(testAccountId, 'YER');
+
+      // REV-002 + REV-003: reversing a marked legacy row must preserve its exact historical decimal pair.
+      const legacyReverseSource = await transactionEngine.createTransaction({
+        accountId: testAccountId, type: 'debit', amount: 250, status: 'posted',
+        date: '2026-01-02', operationId: 'rev003_legacy_source_' + Date.now(),
+      });
+      await db.transactions.update(legacyReverseSource.id, {
+        amount: 2.5,
+        moneyRepresentation: 'legacy-2dp',
+      } as any);
+      const legacyReversal = await transactionEngine.reverseTransaction(
+        legacyReverseSource.id,
+        'عكس سجل قديم معلّم',
+        reverseActor
+      );
+      const persistedLegacyReversal = await db.transactions.get(legacyReversal.id);
+      addResult(
+        24,
+        'REV-002/003: العكس يحافظ على قيمة السجل القديم وعلامة تمثيله دون إعادة تفسير',
+        persistedLegacyReversal?.amount === 2.5 &&
+          persistedLegacyReversal.amountMinor === 250 &&
+          persistedLegacyReversal.moneyRepresentation === 'legacy-2dp'
+      );
+
+      // A marked legacy row with a mismatched minor-unit value must not be reversed.
+      const invalidLegacySource = await transactionEngine.createTransaction({
+        accountId: testAccountId, type: 'debit', amount: 100, status: 'posted',
+        date: '2026-01-02', operationId: 'rev003_invalid_legacy_' + Date.now(),
+      });
+      await db.transactions.update(invalidLegacySource.id, {
+        amount: 1.5,
+        amountMinor: 151,
+        moneyRepresentation: 'legacy-2dp',
+      } as any);
+      let invalidLegacyRejected = false;
+      try {
+        await transactionEngine.reverseTransaction(invalidLegacySource.id, 'رفض تمثيل قديم غير متسق', reverseActor);
+      } catch {
+        invalidLegacyRejected = true;
+      }
+      const invalidLegacyAfter = await db.transactions.get(invalidLegacySource.id);
+      const invalidLegacyReversalCount = await db.transactions.filter(
+        t => t.reversalOfTransactionId === invalidLegacySource.id
+      ).count();
+      addResult(
+        25,
+        'REV-002/003: رفض عكس سجل قديم بعلامة صحيحة شكلياً لكن بقيم مالية غير متطابقة',
+        invalidLegacyRejected &&
+          invalidLegacyAfter?.status === 'posted' &&
+          !invalidLegacyAfter.reversalTransactionId &&
+          invalidLegacyReversalCount === 0
+      );
+
+      // Remove the deliberately corrupted fixture and rebuild the account before later ledger tests.
+      await db.transactions.delete(invalidLegacySource.id);
+      await transactionEngine.recalculateAccountBalance(testAccountId, 'YER');
+
+      let viewerDenied = false;
+      try {
+        await transactionEngine.reverseTransaction(reverseSource.id, 'محاولة مشاهد', { id: 'rev003_viewer', name: 'Viewer', role: 'viewer' });
+      } catch { viewerDenied = true; }
+      addResult(20, 'REV-003: رفض العكس دون صلاحيات الإنشاء والتحديث', viewerDenied);
+
+      // REV-003: Audit failure must roll back source status, reversal row, and balance atomically.
+      const atomicSource = await transactionEngine.createTransaction({
+        accountId: testAccountId, type: 'debit', amount: 75, status: 'posted',
+        date: '2026-01-02', operationId: 'rev003_atomic_source_' + Date.now(),
+      });
+      const atomicBalanceBefore = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
+      const { financialAuditService } = await import('../services/financialAudit.service');
+      const originalAuditLogger = financialAuditService.logFinancialEvent.bind(financialAuditService);
+      let atomicRejected = false;
+      (financialAuditService as any).logFinancialEvent = async () => { throw new Error('REV003_FORCED_AUDIT_FAILURE'); };
+      try {
+        await transactionEngine.reverseTransaction(atomicSource.id, 'اختبار التراجع الذري', reverseActor);
+      } catch { atomicRejected = true; }
+      finally { (financialAuditService as any).logFinancialEvent = originalAuditLogger; }
+      const atomicSourceAfter = await db.transactions.get(atomicSource.id);
+      const atomicReversalCount = await db.transactions.filter(t => t.reversalOfTransactionId === atomicSource.id).count();
+      const atomicBalanceAfter = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
+      addResult(21, 'REV-003: فشل سجل التدقيق يتراجع ذرياً دون قيد عكسي أو تغيير رصيد', atomicRejected &&
+        atomicSourceAfter?.status === 'posted' && !atomicSourceAfter.reversalTransactionId &&
+        atomicReversalCount === 0 && atomicBalanceAfter === atomicBalanceBefore);
+      await db.transactions.delete(atomicSource.id);
+      await transactionEngine.recalculateAccountBalance(testAccountId, 'YER');
+
+      // REV-003 integration: queue failure must persist BOTH reversal sync intents.
+      const syncFallbackSource = await transactionEngine.createTransaction({
+        accountId: testAccountId, type: 'debit', amount: 40, status: 'posted',
+        date: '2026-01-02', operationId: 'rev003_sync_fallback_source_' + Date.now(),
+      }, reverseActor);
+      const originalSyncEnqueue = syncEngine.enqueueMutation;
+      let syncFallbackReversal: Transaction | undefined;
+      let bothSyncIntentsPersisted = false;
+      try {
+        (syncEngine as any).enqueueMutation = async () => { throw new Error('REV003_SYNC_QUEUE_OFFLINE'); };
+        syncFallbackReversal = await transactionEngine.reverseTransaction(syncFallbackSource.id, 'اختبار outbox للعكس', reverseActor);
+        const [sourceIntent, reversalIntent] = await Promise.all([
+          db.pendingSideEffects.where('sourceId').equals(syncFallbackSource.id).first(),
+          db.pendingSideEffects.where('sourceId').equals(syncFallbackReversal.id).first(),
+        ]);
+        bothSyncIntentsPersisted = Boolean(
+          sourceIntent?.effectType === 'SYNC_ENQUEUE' &&
+          sourceIntent.payload?.action === 'UPDATE' &&
+          sourceIntent.payload?.operationId === `reverse_${syncFallbackSource.id}_source_update` &&
+          sourceIntent.payload?.trx?.operationId === syncFallbackSource.operationId &&
+          reversalIntent?.effectType === 'SYNC_ENQUEUE' &&
+          reversalIntent.payload?.action === 'CREATE' &&
+          reversalIntent.payload?.operationId === `reverse_${syncFallbackSource.id}` &&
+          sourceIntent.payload.operationId !== syncFallbackSource.operationId
+        );
+      } finally {
+        (syncEngine as any).enqueueMutation = originalSyncEnqueue;
+        await db.pendingSideEffects.where('sourceId').equals(syncFallbackSource.id).delete();
+        if (syncFallbackReversal) {
+          await db.pendingSideEffects.where('sourceId').equals(syncFallbackReversal.id).delete();
+        }
+      }
+      addResult(22, 'REV-003: تعطل queue يحفظ نية UPDATE وCREATE بمعرفي مزامنة مستقلين', bothSyncIntentsPersisted);
+
+      // REV-003 integration: if durable outbox storage itself fails, report the failure
+      // and still attempt to persist the second (CREATE) intent after the first (UPDATE) fails.
+      const outboxFailureSource = await transactionEngine.createTransaction({
+        accountId: testAccountId, type: 'debit', amount: 35, status: 'posted',
+        date: '2026-01-02', operationId: 'rev003_outbox_failure_source_' + Date.now(),
+      }, reverseActor);
+      const originalSyncEnqueueForFailure = syncEngine.enqueueMutation;
+      const originalPendingAdd = db.pendingSideEffects.add;
+      let enqueueAttempts = 0;
+      let outboxWriteAttempts = 0;
+      let outboxFailureReported = false;
+      let outboxFailureReversal: Transaction | undefined;
+      try {
+        (syncEngine as any).enqueueMutation = async () => {
+          enqueueAttempts++;
+          throw new Error('REV003_SYNC_QUEUE_OFFLINE');
+        };
+        (db.pendingSideEffects as any).add = async () => {
+          outboxWriteAttempts++;
+          throw new Error('REV003_OUTBOX_STORAGE_FAILURE');
+        };
+        try {
+          await transactionEngine.reverseTransaction(outboxFailureSource.id, 'اختبار فشل تخزين outbox', reverseActor);
+        } catch (error) {
+          outboxFailureReported = error instanceof AggregateError;
+        }
+      } finally {
+        (syncEngine as any).enqueueMutation = originalSyncEnqueueForFailure;
+        (db.pendingSideEffects as any).add = originalPendingAdd;
+      }
+      outboxFailureReversal = await db.transactions
+        .filter(t => t.reversalOfTransactionId === outboxFailureSource.id)
+        .first();
+      addResult(23, 'REV-003: فشل outbox لا يُبتلع وتتم محاولة حفظ نية القيدين', Boolean(
+        outboxFailureReported &&
+        enqueueAttempts === 2 &&
+        outboxWriteAttempts === 2 &&
+        outboxFailureSource.id &&
+        (await db.transactions.get(outboxFailureSource.id))?.status === 'reversed' &&
+        outboxFailureReversal?.status === 'posted'
+      ));
+      await transactionEngine.recalculateAccountBalance(testAccountId, 'YER');
+
       // K. Failure during postTransaction -> Rollback
       const rollbackTrxId = 'trx_rollback_' + Date.now();
       await db.transactions.add({
@@ -246,7 +477,7 @@ export const ImmutableLedgerTestSuite = {
       const trxs = await db.transactions.where('accountId').equals(testAccountId).toArray();
       const calculated = trxs.reduce((sum, t) => {
         const status = t.status || 'posted';
-        if (status !== 'posted') return sum;
+        if (status !== 'posted' && !(status === 'reversed' && t.reversalTransactionId)) return sum;
         const amt = t.amountMinor || 0;
         return sum + (t.type === 'debit' ? amt : -amt);
       }, 0);
