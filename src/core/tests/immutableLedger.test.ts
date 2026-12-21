@@ -156,6 +156,26 @@ export const ImmutableLedgerTestSuite = {
           reversalType: reversingEntry.type, reversalStatus: reversingEntry.status,
           balanceBeforeSource: balanceBeforeReverseSource, balanceAfter: afterReverse?.currentBalanceMinor }));
 
+      // Rebuilding from the full ledger must count both the reversed source and its posted mirror.
+      const rebuiltAccountAfterReverse = await transactionEngine.recalculateAccountBalance(testAccountId, 'YER');
+      addResult(
+        28,
+        'REV-003: إعادة بناء الرصيد من الدفتر تحتسب الأصل المعكوس والقيد العكسي معاً',
+        rebuiltAccountAfterReverse?.currentBalanceMinor === balanceBeforeReverseSource
+      );
+
+      // The statement must show the same net balance and progressive effect of both ledger entries.
+      const statementAfterReverse = await transactionEngine.getAccountStatement(testAccountId, 'YER');
+      const sourceStatementRow = statementAfterReverse.transactions.find(t => t.id === reverseSource.id);
+      const reversalStatementRow = statementAfterReverse.transactions.find(t => t.id === reversingEntry.id);
+      addResult(
+        29,
+        'REV-003: كشف الحساب يحتسب طرفي العكس في الرصيد الجاري دون أثر صافٍ',
+        statementAfterReverse.summary.netBalanceMinor === balanceBeforeReverseSource &&
+          sourceStatementRow?.runningBalanceMinor === balanceBeforeReverseSource + (reverseSource.amountMinor || 250) &&
+          reversalStatementRow?.runningBalanceMinor === balanceBeforeReverseSource
+      );
+
       const balanceBeforeRepeatedReversal = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
       const repeatedReversal = await transactionEngine.reverseTransaction(reverseSource.id, 'طلب مكرر', reverseActor);
       const reversalCount = await db.transactions.filter(t => t.reversalOfTransactionId === reverseSource.id).count();
