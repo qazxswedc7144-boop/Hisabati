@@ -156,19 +156,59 @@ export const ImmutableLedgerTestSuite = {
           reversalType: reversingEntry.type, reversalStatus: reversingEntry.status,
           balanceBeforeSource: balanceBeforeReverseSource, balanceAfter: afterReverse?.currentBalanceMinor }));
 
+      const balanceBeforeRepeatedReversal = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
       const repeatedReversal = await transactionEngine.reverseTransaction(reverseSource.id, 'طلب مكرر', reverseActor);
       const reversalCount = await db.transactions.filter(t => t.reversalOfTransactionId === reverseSource.id).count();
-      addResult(19, 'REV-003: العكس المتكرر idempotent ولا ينشئ قيداً ثانياً', repeatedReversal.id === reversingEntry.id && reversalCount === 1);
+      const balanceAfterRepeatedReversal = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
+      addResult(
+        19,
+        'REV-003: العكس المتكرر idempotent ولا ينشئ قيداً ثانياً أو يغير الرصيد',
+        repeatedReversal.id === reversingEntry.id &&
+          reversalCount === 1 &&
+          balanceAfterRepeatedReversal === balanceBeforeRepeatedReversal
+      );
+
+      // A second linked reversal is an integrity conflict, not an idempotent success.
+      // Keep the fixture non-posted so it does not alter the account balance.
+      const duplicateLinkedReversal: Transaction = {
+        ...reversingEntry,
+        id: `${reversingEntry.id}_duplicate_link_fixture`,
+        status: 'reversed',
+      };
+      await db.transactions.add(duplicateLinkedReversal);
+      const balanceBeforeDuplicateRetry = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
+      let duplicateLinkRetryRejected = false;
+      try {
+        await transactionEngine.reverseTransaction(reverseSource.id, 'رفض روابط العكس المكررة', reverseActor);
+      } catch {
+        duplicateLinkRetryRejected = true;
+      }
+      const duplicateLinkedCount = await db.transactions.filter(
+        t => t.reversalOfTransactionId === reverseSource.id
+      ).count();
+      const balanceAfterDuplicateRetry = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
+      const sourceAfterDuplicateRetry = await db.transactions.get(reverseSource.id);
+      await db.transactions.delete(duplicateLinkedReversal.id);
+      addResult(
+        27,
+        'REV-003: رفض وجود أكثر من قيد عكسي مرتبط دون إنشاء قيد أو تغيير الرصيد',
+        duplicateLinkRetryRejected &&
+          duplicateLinkedCount === 2 &&
+          sourceAfterDuplicateRetry?.reversalTransactionId === reversingEntry.id &&
+          balanceAfterDuplicateRetry === balanceBeforeDuplicateRetry
+      );
 
       // Idempotent retry must reject a linked-but-corrupted reversal instead of returning it.
       const idempotencyCorruptions: Array<{ label: string; mutateSource?: Record<string, unknown>; mutateReversal?: Record<string, unknown> }> = [
         { label: 'source status', mutateSource: { status: 'posted' } },
+        { label: 'source reversal link', mutateSource: { reversalTransactionId: 'missing_reversal_id' } },
         { label: 'reversal status', mutateReversal: { status: 'draft' } },
         { label: 'account link', mutateReversal: { accountId: 'missing_reversal_account' } },
         { label: 'opposite type', mutateReversal: { type: 'debit' } },
         { label: 'currency', mutateReversal: { currency: 'SAR' } },
         { label: 'minor amount', mutateReversal: { amountMinor: 251 } },
         { label: 'decimal amount', mutateReversal: { amount: 251 } },
+        { label: 'money representation', mutateReversal: { moneyRepresentation: 'legacy-2dp' } },
       ];
       const corruptedFixtureIds: string[] = [];
       let allCorruptionsRejected = true;
@@ -186,6 +226,7 @@ export const ImmutableLedgerTestSuite = {
           await db.transactions.update(fixtureReversal.id, corruption.mutateReversal as any);
         }
         const reversalRowsBeforeRetry = await db.transactions.filter(t => t.reversalOfTransactionId === fixtureSource.id).count();
+        const balanceBeforeRetry = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
         let retryRejected = false;
         try {
           await transactionEngine.reverseTransaction(fixtureSource.id, 'integrity retry must fail closed', reverseActor);
@@ -193,7 +234,13 @@ export const ImmutableLedgerTestSuite = {
           retryRejected = true;
         }
         const reversalRowsAfterRetry = await db.transactions.filter(t => t.reversalOfTransactionId === fixtureSource.id).count();
-        if (!retryRejected || reversalRowsBeforeRetry !== 1 || reversalRowsAfterRetry !== 1) {
+        const balanceAfterRetry = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
+        if (
+          !retryRejected ||
+          reversalRowsBeforeRetry !== 1 ||
+          reversalRowsAfterRetry !== 1 ||
+          balanceAfterRetry !== balanceBeforeRetry
+        ) {
           allCorruptionsRejected = false;
         }
       }
