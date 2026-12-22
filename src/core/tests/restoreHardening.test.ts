@@ -512,6 +512,15 @@ export class RestoreHardeningTestSuite {
       'RST-14',
       'استعادة V6 متعددة العملات مع زوج عكس والتحقق من Hash V7 ورفض Hash التالف',
       async () => {
+        const baseline = {
+          accounts: await db.accounts.toArray(),
+          transactions: await db.transactions.toArray(),
+          settings: await db.settings.toArray(),
+          trash: await db.trash.toArray(),
+          auditTrail: await db.auditTrail.toArray(),
+          debts: await db.debts.toArray(),
+        };
+        try {
         const timestamp = '2026-02-01T00:00:00.000Z';
         const v6: any = createPayload(6, [
           {
@@ -603,6 +612,24 @@ export class RestoreHardeningTestSuite {
         if (JSON.stringify(beforeTamperAccounts) !== JSON.stringify(afterTamperAccounts) ||
             JSON.stringify(beforeTamperTransactions) !== JSON.stringify(afterTamperTransactions)) {
           throw new Error('The rejected tampered V6 backup mutated the live database');
+        }
+        } finally {
+          await db.transaction('rw', [
+            db.accounts, db.transactions, db.settings, db.trash, db.auditTrail, db.debts,
+          ], async () => {
+            await db.accounts.clear();
+            await db.transactions.clear();
+            await db.settings.clear();
+            await db.trash.clear();
+            await db.auditTrail.clear();
+            await db.debts.clear();
+            if (baseline.accounts.length) await db.accounts.bulkPut(baseline.accounts);
+            if (baseline.transactions.length) await db.transactions.bulkPut(baseline.transactions);
+            if (baseline.settings.length) await db.settings.bulkPut(baseline.settings);
+            if (baseline.trash.length) await db.trash.bulkPut(baseline.trash);
+            if (baseline.auditTrail.length) await db.auditTrail.bulkPut(baseline.auditTrail);
+            if (baseline.debts.length) await db.debts.bulkPut(baseline.debts);
+          });
         }
       }
     );
