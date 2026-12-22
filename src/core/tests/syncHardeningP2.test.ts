@@ -185,7 +185,7 @@ describe('Sync Engine Hardening P2 - State Machine & Revisions', () => {
     it('should prevent tombstone resurrection during sync pull', async () => {
       const { googleDriveService } = await import('../services/googleDrive.service');
       vi.spyOn(googleDriveService, 'isConnected').mockReturnValue(true);
-      
+
       // Add permanent tombstone for account 'acc_deleted'
       await db.settings.put({
         id: 'hisabati_permanent_tombstones',
@@ -200,43 +200,43 @@ describe('Sync Engine Hardening P2 - State Machine & Revisions', () => {
         updatedAt: new Date().toISOString()
       });
 
-      let fileExists = false;
+      const initialRemoteData = {
+        revision: 1,
+        accounts: [{ id: 'acc_deleted', name: 'Resurrected Account', currency: 'USD', updatedAt: new Date().toISOString() }],
+        transactions: [],
+        tombstones: [],
+        settings: []
+      };
+      let fileExists = true;
+      let storedCloudContent: any = null;
+      let storedCloudMetadata: any = {};
+
       vi.spyOn(googleDriveService, 'listFiles').mockImplementation(async () => {
         if (!fileExists) return [];
-        return [{ name: 'hisabati_sync_state.json', id: 'f1', metadata: { revision: 2 } } as any];
+        return [{ name: 'hisabati_sync_state.json', id: 'f1', metadata: { revision: 1 } } as any];
       });
-      vi.spyOn(googleDriveService, 'uploadJsonFile').mockImplementation(async () => {
-        fileExists = true;
-        return { id: 'f1' } as any;
-      });
-      vi.spyOn(googleDriveService, 'updateJsonFile').mockImplementation(async () => {
-        fileExists = true;
-        return { id: 'f1' } as any;
-      });
-
-      // Remote data tries to recreate 'acc_deleted'
       vi.spyOn(googleDriveService, 'downloadJsonFile').mockImplementation(async () => {
-        return {
-          revision: 1,
-          accounts: [{ id: 'acc_deleted', name: 'Resurrected Account', currency: 'USD', updatedAt: new Date().toISOString() }],
-          transactions: []
-        };
+        return structuredClone(storedCloudContent !== null ? storedCloudContent : initialRemoteData);
       });
-
-      vi.spyOn(googleDriveService, 'updateJsonFile').mockResolvedValue({ id: 'f1' } as any);
-
-      // Mock downloadJsonFile to include the account that was merged
-      vi.spyOn(googleDriveService, 'downloadJsonFile').mockResolvedValueOnce({
-        revision: 2,
-        accounts: [],
-        transactions: []
+      const persistUploadedContainer = (content: any, metadata?: any) => {
+        storedCloudContent = structuredClone(content);
+        storedCloudMetadata = structuredClone(metadata ?? {});
+        fileExists = true;
+      };
+      vi.spyOn(googleDriveService, 'uploadJsonFile').mockImplementation(async (_name, content, metadata) => {
+        persistUploadedContainer(content, metadata);
+        return { id: 'f1' } as any;
+      });
+      vi.spyOn(googleDriveService, 'updateJsonFile').mockImplementation(async (_id, _name, content, metadata) => {
+        persistUploadedContainer(content, metadata);
+        return { id: 'f1' } as any;
       });
 
       await syncEngine.performFullSync();
 
       const acc = await db.accounts.get('acc_deleted');
       expect(acc).toBeUndefined(); // Tombstone protected against resurrection
-    });
+    });;
   });
 
   describe('SYNC-10: Deterministic Revision Race & Readback Integrity Closure', () => {
