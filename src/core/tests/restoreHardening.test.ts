@@ -483,22 +483,126 @@ export class RestoreHardeningTestSuite {
     await this.runTest(
       results,
       'RST-11',
-      'عزل قاعدة البيانات: ثبات Dexie v14 مع ثبات BACKUP_SCHEMA_VERSION=6 و FINANCIAL_FORMAT_VERSION=1',
+      'عزل قاعدة البيانات: ثبات Dexie v14 مع ترقية BACKUP_SCHEMA_VERSION=7 و FINANCIAL_FORMAT_VERSION=1',
       async () => {
         if (DATABASE_SCHEMA_VERSION !== 14) {
           throw new Error(`DATABASE_SCHEMA_VERSION must remain 14, got ${DATABASE_SCHEMA_VERSION}`);
         }
-        if (BACKUP_SCHEMA_VERSION !== 6) {
-          throw new Error(`BACKUP_SCHEMA_VERSION must remain 6, got ${BACKUP_SCHEMA_VERSION}`);
+        if (BACKUP_SCHEMA_VERSION !== 7) {
+          throw new Error(`BACKUP_SCHEMA_VERSION must be 7, got ${BACKUP_SCHEMA_VERSION}`);
         }
         if (FINANCIAL_FORMAT_VERSION !== 1) {
           throw new Error(`FINANCIAL_FORMAT_VERSION must remain 1, got ${FINANCIAL_FORMAT_VERSION}`);
         }
 
-        // The active Dexie database must match the declared v13 schema.
+        // The active Dexie database must match the declared v14 schema.
         const versions = (db as any).verno;
         if (versions !== DATABASE_SCHEMA_VERSION) {
           throw new Error(`Dexie version ${versions} does not match DATABASE_SCHEMA_VERSION ${DATABASE_SCHEMA_VERSION}.`);
+        }
+      }
+    );
+
+
+    // ----------------------------------------------------
+    // TEST 14: V6 -> V7 restore with reversal pair and multi-currency totals
+    // ----------------------------------------------------
+    await this.runTest(
+      results,
+      'RST-14',
+      'استعادة V6 متعددة العملات مع زوج عكس والتحقق من Hash V7 ورفض Hash التالف',
+      async () => {
+        const timestamp = '2026-02-01T00:00:00.000Z';
+        const v6: any = createPayload(6, [
+          {
+            id: 'rst_v6_yer', name: 'YER ledger', currency: 'YER',
+            currentBalance: 0, currentBalanceMinor: 0, archived: 0,
+            createdAt: timestamp, updatedAt: timestamp,
+          },
+          {
+            id: 'rst_v6_sar', name: 'SAR ledger', currency: 'SAR',
+            currentBalance: 1.25, currentBalanceMinor: 125, archived: 0,
+            createdAt: timestamp, updatedAt: timestamp,
+          },
+        ], [
+          {
+            id: 'rst_v6_yer_source', accountId: 'rst_v6_yer',
+            amount: 100, amountMinor: 100, type: 'debit', currency: 'YER',
+            status: 'reversed', reversalTransactionId: 'rst_v6_yer_reversal',
+            date: '2026-02-01', operationId: 'rst-v6-y-source', updatedAt: timestamp,
+          },
+          {
+            id: 'rst_v6_yer_reversal', accountId: 'rst_v6_yer',
+            amount: 100, amountMinor: 100, type: 'credit', currency: 'YER',
+            status: 'posted', reversalOfTransactionId: 'rst_v6_yer_source',
+            date: '2026-02-02', operationId: 'rst-v6-y-reversal', updatedAt: timestamp,
+          },
+          {
+            id: 'rst_v6_sar_debit', accountId: 'rst_v6_sar',
+            amount: 1.25, amountMinor: 125, type: 'debit', currency: 'SAR',
+            status: 'posted', date: '2026-02-01', operationId: 'rst-v6-sar-debit', updatedAt: timestamp,
+          },
+        ]);
+        v6.settings = [{ id: 'currency', key: 'currency', value: 'YER', updatedAt: timestamp }];
+        v6.metadata.accountCount = 2;
+        v6.metadata.transactionCount = 3;
+        v6.metadata.totalDebitSum = 100;
+        v6.metadata.totalCreditSum = 100;
+        v6.metadata.totalDebitMinor = 100;
+        v6.metadata.totalCreditMinor = 100;
+        v6.metadata.totalsByCurrency = {
+          YER: { totalDebitMinor: 100, totalCreditMinor: 100, totalDebitSum: 100, totalCreditSum: 100 },
+          SAR: { totalDebitMinor: 125, totalCreditMinor: 0, totalDebitSum: 1.25, totalCreditSum: 0 },
+        };
+
+        v6.metadata.integrityHash = await calculateBackupPayloadHash(v6);
+        if (!(await verifyBackupIntegrityHash(v6, 6))) {
+          throw new Error('The source V6 integrity hash did not validate before migration');
+        }
+
+        const migrated = await migrateBackupPayload(v6);
+        if (migrated.metadata.backupSchemaVersion !== 7 ||
+            migrated.metadata.databaseSchemaVersion !== 14 ||
+            (migrated.metadata as any).currencyTotals !== undefined) {
+          throw new Error('V6 -> V7 migration did not preserve DB v14 and canonical totalsByCurrency');
+        }
+        if (!(await verifyBackupIntegrityHash(migrated, 7))) {
+          throw new Error('The migrated V7 integrity hash did not validate');
+        }
+        const validation = await backupService.validateBackupPayload(migrated);
+        if (!validation.isValid) throw new Error(validation.error || 'Migrated V7 payload validation failed');
+
+        const restoreResult = await backupService.restoreFromPayload(v6, 'replace', { internal: true });
+        if (!restoreResult.success) throw new Error(restoreResult.message);
+
+        const yerAccount = await db.accounts.get('rst_v6_yer');
+        const sarAccount = await db.accounts.get('rst_v6_sar');
+        const source = await db.transactions.get('rst_v6_yer_source');
+        const reversal = await db.transactions.get('rst_v6_yer_reversal');
+        if (yerAccount?.currentBalanceMinor !== 0 || sarAccount?.currentBalanceMinor !== 125) {
+          throw new Error('Restored balances do not match the V6 source ledger by currency');
+        }
+        if (source?.status !== 'reversed' || source.reversalTransactionId !== reversal?.id ||
+            reversal?.status !== 'posted' || reversal.reversalOfTransactionId !== source.id) {
+          throw new Error('The restored reversal pair is not intact');
+        }
+
+        const beforeTamperAccounts = await db.accounts.toArray();
+        const beforeTamperTransactions = await db.transactions.toArray();
+        const tampered: any = structuredClone(v6);
+        tampered.transactions[0].amount = 101;
+        let tamperedRejected = false;
+        try {
+          await backupService.restoreFromPayload(tampered, 'replace', { internal: true });
+        } catch (error: any) {
+          tamperedRejected = String(error?.message || error).includes('Integrity Hash');
+        }
+        const afterTamperAccounts = await db.accounts.toArray();
+        const afterTamperTransactions = await db.transactions.toArray();
+        if (!tamperedRejected) throw new Error('A V6 backup with a corrupted integrity hash was not rejected');
+        if (JSON.stringify(beforeTamperAccounts) !== JSON.stringify(afterTamperAccounts) ||
+            JSON.stringify(beforeTamperTransactions) !== JSON.stringify(afterTamperTransactions)) {
+          throw new Error('The rejected tampered V6 backup mutated the live database');
         }
       }
     );
