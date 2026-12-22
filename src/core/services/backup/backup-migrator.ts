@@ -239,9 +239,15 @@ export function migrateBackupV5ToV6(payload: unknown): BackupPayload {
     });
   }
 
-  // Validate complete reversal pairs after currency and minor-unit normalization.
+  // Group once, then validate complete reversal pairs after currency normalization.
+  const transactionsByAccount = new Map<string, Transaction[]>();
+  for (const trx of migrated.transactions || []) {
+    const rows = transactionsByAccount.get(trx.accountId) || [];
+    rows.push(trx);
+    transactionsByAccount.set(trx.accountId, rows);
+  }
   for (const account of migrated.accounts || []) {
-    const accountTransactions = (migrated.transactions || []).filter(t => t.accountId === account.id);
+    const accountTransactions = transactionsByAccount.get(account.id) || [];
     const reversalIssues = getReversalPairIntegrityIssues(accountTransactions, account.currency || systemCurrency);
     if (reversalIssues.length) {
       throw new Error(`[Financial Integrity] Backup migration rejected due to invalid reversal pair: ${reversalIssues.map(issue => issue.entityId).join(', ')}`);
