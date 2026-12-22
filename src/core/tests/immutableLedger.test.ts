@@ -473,6 +473,13 @@ export const ImmutableLedgerTestSuite = {
         outboxFailureReversal = await transactionEngine.reverseTransaction(
           outboxFailureSource.id, 'اختبار حفظ outbox الذري', reverseActor
         );
+        const sourceUpdateIntent = await db.pendingSideEffects
+          .where('sourceId').equals(outboxFailureSource.id)
+          .filter(item => item.payload?.operationId === `reverse_${outboxFailureSource!.id}_source_update`)
+          .first();
+        if (!sourceUpdateIntent) throw new Error('Atomic source UPDATE outbox intent missing');
+        await db.pendingSideEffects.update(sourceUpdateIntent.id, { retries: 5, lastError: 'preserve-this-retry-state' });
+        await transactionEngine.reverseTransaction(outboxFailureSource.id, 'إعادة محاولة idempotent', reverseActor);
       } finally {
         (syncEngine as any).enqueueMutation = originalSyncEnqueueForFailure;
         (db.pendingSideEffects as any).add = originalPendingAdd;
@@ -491,10 +498,12 @@ export const ImmutableLedgerTestSuite = {
         item.sourceId === outboxFailureReversal?.id &&
         item.payload?.operationId === `reverse_${outboxFailureSource?.id}`
       );
-      addResult(23, 'REV-003: outbox ذري يحفظ CREATE الأصلي وUPDATE وCREATE للعكس دون تصادم', Boolean(
+      addResult(23, 'REV-003: outbox ذري يحفظ نوايا الإنشاء والعكس ويحافظ على حالة إعادة المحاولة', Boolean(
         enqueueAttempts >= 3 && fallbackAddAttempts === 0 &&
         originalCreateIntent?.payload?.action === 'CREATE' &&
         sourceUpdateIntent?.payload?.action === 'UPDATE' &&
+        sourceUpdateIntent?.retries === 5 &&
+        sourceUpdateIntent?.lastError === 'preserve-this-retry-state' &&
         reversalCreateIntent?.payload?.action === 'CREATE' &&
         (await db.transactions.get(outboxFailureSource!.id))?.status === 'reversed'
       ));
