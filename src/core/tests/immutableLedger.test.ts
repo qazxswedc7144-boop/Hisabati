@@ -389,7 +389,7 @@ export const ImmutableLedgerTestSuite = {
         await transactionEngine.reverseTransaction(reverseSource.id, 'محاولة مشاهد', { id: 'rev003_viewer', name: 'Viewer', role: 'viewer' });
       } catch { viewerDenied = true; }
 
-      addResult(20, 'REV-003: رفض العكس دون صلاحيات الإنشاء والتحديث', viewerDenied);
+      addResult(20, 'REV-004: رفض العكس دون صلاحية transactions:reverse', viewerDenied);
 
       // Dedicated reversal permission: only owner and admin may reverse a posted entry.
       const reversalRoleCases = [
