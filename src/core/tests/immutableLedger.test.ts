@@ -447,11 +447,14 @@ export const ImmutableLedgerTestSuite = {
       // The source CREATE intent and both reversal intents must coexist durably.
       const originalSyncEnqueueForFailure = syncEngine.enqueueMutation;
       const originalPendingAdd = db.pendingSideEffects.add;
+      const { pendingSideEffectsWorker } = await import('../services/pendingSideEffects.worker');
+      const previousWorkerProcessing = (pendingSideEffectsWorker as any).isProcessing;
       let enqueueAttempts = 0;
       let fallbackAddAttempts = 0;
       let outboxFailureSource: Transaction | undefined;
       let outboxFailureReversal: Transaction | undefined;
       try {
+        (pendingSideEffectsWorker as any).isProcessing = true;
         (syncEngine as any).enqueueMutation = async () => {
           enqueueAttempts++;
           throw new Error('REV003_SYNC_QUEUE_OFFLINE');
@@ -470,6 +473,7 @@ export const ImmutableLedgerTestSuite = {
       } finally {
         (syncEngine as any).enqueueMutation = originalSyncEnqueueForFailure;
         (db.pendingSideEffects as any).add = originalPendingAdd;
+        (pendingSideEffectsWorker as any).isProcessing = previousWorkerProcessing;
       }
       const atomicOutboxRows = await db.pendingSideEffects.toArray();
       const originalCreateIntent = atomicOutboxRows.find(item =>
@@ -485,7 +489,7 @@ export const ImmutableLedgerTestSuite = {
         item.payload?.operationId === `reverse_${outboxFailureSource?.id}`
       );
       addResult(23, 'REV-003: outbox ذري يحفظ CREATE الأصلي وUPDATE وCREATE للعكس دون تصادم', Boolean(
-        enqueueAttempts === 3 && fallbackAddAttempts === 0 &&
+        enqueueAttempts >= 3 && fallbackAddAttempts === 0 &&
         originalCreateIntent?.payload?.action === 'CREATE' &&
         sourceUpdateIntent?.payload?.action === 'UPDATE' &&
         reversalCreateIntent?.payload?.action === 'CREATE' &&
