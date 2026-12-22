@@ -24,6 +24,47 @@ vi.mock('../services/googleDrive.service', () => {
   };
 });
 
+async function setupStatefulCloudMock(
+  remoteData: any = null,
+  initiallyExists = remoteData !== null,
+  listDelayMs = 0
+) {
+  const { googleDriveService } = await import('../services/googleDrive.service');
+  const clone = <T>(value: T): T => value == null ? value : structuredClone(value);
+  let fileExists = initiallyExists;
+  let storedCloudContent: any = null;
+  let storedMetadata: any = {};
+
+  vi.spyOn(googleDriveService, 'isConnected').mockReturnValue(true);
+  vi.spyOn(googleDriveService, 'listFiles').mockImplementation(async () => {
+    if (listDelayMs > 0) await new Promise(resolve => setTimeout(resolve, listDelayMs));
+    if (!fileExists) return [];
+    return [{
+      id: 'file_1',
+      name: 'hisabati_sync_state.json',
+      metadata: { revision: storedMetadata.revision ?? remoteData?.revision ?? 0 },
+    }] as any;
+  });
+  vi.spyOn(googleDriveService, 'downloadJsonFile').mockImplementation(async () => {
+    return clone(storedCloudContent !== null ? storedCloudContent : remoteData);
+  });
+  const persistCloudFile = (content: any, metadata?: any) => {
+    storedCloudContent = clone(content);
+    storedMetadata = clone(metadata ?? {});
+    fileExists = true;
+  };
+  vi.spyOn(googleDriveService, 'uploadJsonFile').mockImplementation(async (name, content, metadata) => {
+    persistCloudFile(content, metadata);
+    return { id: 'file_1', name } as any;
+  });
+  vi.spyOn(googleDriveService, 'updateJsonFile').mockImplementation(async (id, name, content, metadata) => {
+    persistCloudFile(content, metadata);
+    return { id, name } as any;
+  });
+
+  return { getStoredContent: () => clone(storedCloudContent) };
+}
+
 describe('Phase 4 - Sync Hardening & Safety Tests', () => {
   beforeEach(async () => {
     await tenantService.initialize();
@@ -82,11 +123,7 @@ describe('Phase 4 - Sync Hardening & Safety Tests', () => {
         createdAt: new Date().toISOString()
         });
 
-      const { googleDriveService } = await import('../services/googleDrive.service');
-      vi.spyOn(googleDriveService, 'isConnected').mockReturnValue(true);
-      vi.spyOn(googleDriveService, 'listFiles').mockResolvedValue([]);
-      vi.spyOn(googleDriveService, 'downloadJsonFile').mockResolvedValue(null);
-      vi.spyOn(googleDriveService, 'uploadJsonFile').mockResolvedValue({ id: 'file_1' } as any);
+      await setupStatefulCloudMock();
 
       await (syncEngine as any).performFullSync();
       
@@ -135,16 +172,8 @@ describe('Phase 4 - Sync Hardening & Safety Tests', () => {
 
   describe('SYNC-03: Multi-Tab Lock', () => {
     it('Two tabs cannot perform sync concurrently using Web Locks', async () => {
-      const { googleDriveService } = await import('../services/googleDrive.service');
-      vi.spyOn(googleDriveService, 'isConnected').mockReturnValue(true);
-      
-      // Delay the first sync to simulate concurrent second call
-      vi.spyOn(googleDriveService, 'listFiles').mockImplementation(async () => {
-        await new Promise(r => setTimeout(r, 100));
-        return [];
-        });
-      vi.spyOn(googleDriveService, 'downloadJsonFile').mockResolvedValue(null);
-      vi.spyOn(googleDriveService, 'uploadJsonFile').mockResolvedValue({ id: 'file_1' } as any);
+      // Keep the original concurrency delay while persisting the uploaded cloud state.
+      await setupStatefulCloudMock(null, false, 100);
 
       const engine1 = new SyncEngine();
       const engine2 = new SyncEngine();
@@ -164,11 +193,7 @@ describe('Phase 4 - Sync Hardening & Safety Tests', () => {
 
   describe('SYNC-04: Settings Sync', () => {
     it('should reject unknown or sensitive settings on download', async () => {
-      const { googleDriveService } = await import('../services/googleDrive.service');
-      vi.spyOn(googleDriveService, 'isConnected').mockReturnValue(true);
-      vi.spyOn(googleDriveService, 'listFiles').mockResolvedValue([{ id: 'file_1', name: 'hisabati_sync_state.json' } as any]);
-      
-      vi.spyOn(googleDriveService, 'downloadJsonFile').mockResolvedValue({
+      await setupStatefulCloudMock({
         version: 1,
         accounts: [],
         transactions: [],
@@ -178,10 +203,7 @@ describe('Phase 4 - Sync Hardening & Safety Tests', () => {
           { id: "secret", key: "secret_token", value: 'evil', updatedAt: new Date().toISOString() }, // not allowed
           { id: "theme", key: "themeMode", value: { malicious: 'object' }, updatedAt: new Date().toISOString() } // invalid value type
         ]
-        });
-
-      vi.spyOn(googleDriveService, 'uploadJsonFile').mockResolvedValue({ id: 'file_1' } as any);
-      vi.spyOn(googleDriveService, 'updateJsonFile').mockResolvedValue({ id: 'file_1' } as any);
+      });
 
       await syncEngine.performFullSync();
 
@@ -205,11 +227,7 @@ describe('Phase 4 - Sync Hardening & Safety Tests', () => {
       // Clear system currency to force rejection
       await db.settings.delete('currency');
 
-      const { googleDriveService } = await import('../services/googleDrive.service');
-      vi.spyOn(googleDriveService, 'isConnected').mockReturnValue(true);
-      vi.spyOn(googleDriveService, 'listFiles').mockResolvedValue([{ id: 'file_1', name: 'hisabati_sync_state.json' } as any]);
-      
-      vi.spyOn(googleDriveService, 'downloadJsonFile').mockResolvedValue({
+      await setupStatefulCloudMock({
         version: 1,
         accounts: [{ id: 'acc_1', name: 'Test', createdAt: new Date().toISOString() }],
         transactions: [{
@@ -220,12 +238,10 @@ describe('Phase 4 - Sync Hardening & Safety Tests', () => {
           date: '2023-01-01',
           updatedAt: new Date().toISOString(),
           createdAt: new Date().toISOString()
-            }],
+        }],
         tombstones: [],
         settings: []
-        });
-
-      vi.spyOn(googleDriveService, 'updateJsonFile').mockResolvedValue({ id: 'file_1' } as any);
+      });
       
       await syncEngine.performFullSync();
 
@@ -239,18 +255,14 @@ describe('Phase 4 - Sync Hardening & Safety Tests', () => {
     });
 
     it('USD transaction uses USD logic and EUR uses EUR logic', async () => {
-       const { googleDriveService } = await import('../services/googleDrive.service');
-       vi.spyOn(googleDriveService, 'isConnected').mockReturnValue(true);
-       vi.spyOn(googleDriveService, 'listFiles').mockResolvedValue([{ id: 'file_1', name: 'hisabati_sync_state.json' } as any]);
-       vi.spyOn(googleDriveService, 'downloadJsonFile').mockResolvedValue({
+       await setupStatefulCloudMock({
          version: 1,
          accounts: [{ id: 'acc_1', name: 'Test', currency: 'USD', createdAt: new Date().toISOString() }],
          transactions: [
            { id: 'trx_usd', accountId: 'acc_1', type: 'debit', amount: 100, currency: 'USD', date: '2023-01-01', createdAt: new Date().toISOString() },
            { id: 'trx_omr', accountId: 'acc_1', type: 'debit', amount: 100, currency: 'OMR', date: '2023-01-01', createdAt: new Date().toISOString() } // 3 decimal places
          ],
-         });
-       vi.spyOn(googleDriveService, 'updateJsonFile').mockResolvedValue({ id: 'file_1' } as any);
+       });
 
        await syncEngine.performFullSync();
        const trxUsd = await db.transactions.where('operationId').equals('remote_trx_usd').first();
@@ -270,17 +282,11 @@ describe('Phase 4 - Sync Hardening & Safety Tests', () => {
         value: [{ id: "deleted_acc_1", entityType: "account", deletedAt: new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString() }], updatedAt: new Date().toISOString()
         });
 
-      const { googleDriveService } = await import('../services/googleDrive.service');
-      vi.spyOn(googleDriveService, 'isConnected').mockReturnValue(true);
-      vi.spyOn(googleDriveService, 'listFiles').mockResolvedValue([{ id: 'file_1', name: 'hisabati_sync_state.json' } as any]);
-      
-      // Attempt to sync a record with that ID from remote
-      vi.spyOn(googleDriveService, 'downloadJsonFile').mockResolvedValue({
+      await setupStatefulCloudMock({
         version: 1,
         accounts: [{ id: 'deleted_acc_1', name: 'I am back!', createdAt: new Date().toISOString() }],
         transactions: []
-        });
-      vi.spyOn(googleDriveService, 'updateJsonFile').mockResolvedValue({ id: 'file_1' } as any);
+      });
 
       await syncEngine.performFullSync();
 
@@ -291,11 +297,7 @@ describe('Phase 4 - Sync Hardening & Safety Tests', () => {
 
   describe('SYNC-07: Remote State Validation', () => {
     it('should filter out malformed transactions and accounts', async () => {
-      const { googleDriveService } = await import('../services/googleDrive.service');
-      vi.spyOn(googleDriveService, 'isConnected').mockReturnValue(true);
-      vi.spyOn(googleDriveService, 'listFiles').mockResolvedValue([{ id: 'file_1', name: 'hisabati_sync_state.json' } as any]);
-      
-      vi.spyOn(googleDriveService, 'downloadJsonFile').mockResolvedValue({
+      const cloudMock = await setupStatefulCloudMock({
         version: 1,
         accounts: [
           { id: 'acc_valid', name: 'Valid' },
@@ -311,17 +313,12 @@ describe('Phase 4 - Sync Hardening & Safety Tests', () => {
         ],
         tombstones: [],
         settings: []
-        });
-      
-      let uploadedPayload: any;
-      vi.spyOn(googleDriveService, 'updateJsonFile').mockImplementation(async (id, name, payload) => {
-        uploadedPayload = payload;
-        return { id: 'file_1' } as any;
-        });
+      });
 
       await syncEngine.performFullSync();
 
       // Decrypt uploaded payload to verify content
+      const uploadedPayload = cloudMock.getStoredContent();
       const decrypted = await decryptBackupPayload(uploadedPayload.data, uploadedPayload.iv);
       const plainPayload = typeof decrypted === 'string' ? JSON.parse(decrypted) : decrypted;
 
