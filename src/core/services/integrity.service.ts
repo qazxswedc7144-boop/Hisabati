@@ -1,11 +1,11 @@
 import { db } from '../database/db';
-import { computeAccountMetricsFromTransactions } from '../utils/financial';
+import { computeAccountMetricsFromTransactions, getReversalPairIntegrityIssues } from '../utils/financial';
 import { transactionEngine } from './transactionEngine.service';
 import { validateDualMoneyRepresentation } from '../money/validator';
 import { CurrencyCode } from '@/shared/types';
 
 export interface IntegrityInconsistency {
-  type: 'orphan_transaction' | 'invalid_amount' | 'invalid_type' | 'invalid_date' | 'duplicate_operation_id' | 'balance_mismatch';
+  type: 'orphan_transaction' | 'invalid_amount' | 'invalid_type' | 'invalid_date' | 'duplicate_operation_id' | 'balance_mismatch' | 'reversal_pair';
   entityId: string;
   details: string;
   expected?: string | number;
@@ -124,6 +124,11 @@ export class FinancialIntegrityService {
       // Still need transactions per account for recalculation, but it's localized per account
       const accountTransactions = await db.transactions.where('accountId').equals(account.id).toArray();
       const accCurrency = (account.currency || 'YER') as CurrencyCode;
+      const reversalIssues = getReversalPairIntegrityIssues(accountTransactions, accCurrency);
+      for (const issue of reversalIssues) {
+        inconsistencies.push({ type: 'reversal_pair', entityId: issue.entityId,
+          details: `خلل في علاقة القيد الأصلي والعكسي: ${issue.message}` });
+      }
       const computed = computeAccountMetricsFromTransactions(accountTransactions, accCurrency);
 
       const balanceDiff = Math.abs(account.currentBalance - computed.currentBalance);
