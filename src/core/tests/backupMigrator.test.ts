@@ -226,6 +226,91 @@ export class BackupMigratorTestSuite {
       }
     );
 
+
+    // 8. V6 -> V7: preserve reversal pairs, separate currencies, and re-sign only after migration.
+    await this.runTest(
+      results,
+      'MIG-09',
+      'ترحيل V6 إلى V7 يحفظ زوج العكس والعملات المتعددة ويعيد توقيع Hash',
+      async () => {
+        const timestamp = '2026-02-01T00:00:00.000Z';
+        const v6: any = createMockPayload({
+          backupSchemaVersion: 6,
+          schemaVersion: 6,
+          databaseSchemaVersion: 14,
+          financialFormatVersion: 1,
+          accountCount: 2,
+          transactionCount: 3,
+          totalDebitSum: 100,
+          totalCreditSum: 100,
+          totalDebitMinor: 100,
+          totalCreditMinor: 100,
+        });
+        v6.settings = [{ id: 'currency', key: 'currency', value: 'YER', updatedAt: timestamp }];
+        v6.accounts = [
+          { id: 'v6_yer', name: 'YER ledger', currency: 'YER', currentBalance: 0, currentBalanceMinor: 0, archived: 0, updatedAt: timestamp },
+          { id: 'v6_sar', name: 'SAR ledger', currency: 'SAR', currentBalance: 1.25, currentBalanceMinor: 125, archived: 0, updatedAt: timestamp },
+        ];
+        v6.transactions = [
+          {
+            id: 'v6_yer_source', accountId: 'v6_yer', amount: 100, amountMinor: 100,
+            type: 'debit', currency: 'YER', status: 'reversed', reversalTransactionId: 'v6_yer_reversal',
+            date: '2026-02-01', operationId: 'v6-y-source', updatedAt: timestamp,
+          },
+          {
+            id: 'v6_yer_reversal', accountId: 'v6_yer', amount: 100, amountMinor: 100,
+            type: 'credit', currency: 'YER', status: 'posted', reversalOfTransactionId: 'v6_yer_source',
+            date: '2026-02-02', operationId: 'v6-y-reversal', updatedAt: timestamp,
+          },
+          {
+            id: 'v6_sar_debit', accountId: 'v6_sar', amount: 1.25, amountMinor: 125,
+            type: 'debit', currency: 'SAR', status: 'posted',
+            date: '2026-02-01', operationId: 'v6-sar-debit', updatedAt: timestamp,
+          },
+        ];
+        v6.metadata.totalsByCurrency = {
+          YER: { totalDebitMinor: 100, totalCreditMinor: 100, totalDebitSum: 100, totalCreditSum: 100 },
+          SAR: { totalDebitMinor: 125, totalCreditMinor: 0, totalDebitSum: 1.25, totalCreditSum: 0 },
+        };
+        // Legacy alias is deliberately conflicting and must be ignored, then removed.
+        v6.metadata.currencyTotals = { YER: { totalDebitMinor: 999, totalCreditMinor: 0 } };
+
+        const { calculateBackupPayloadHash, verifyBackupIntegrityHash } = await import('../utils/crypto');
+        v6.metadata.integrityHash = await calculateBackupPayloadHash(v6);
+        if (!(await verifyBackupIntegrityHash(v6, 6))) {
+          throw new Error('Fixture V6 hash must verify before migration');
+        }
+
+        const migrated = await migrateBackupPayload(v6);
+        if (migrated.metadata.backupSchemaVersion !== 7 || migrated.metadata.schemaVersion !== 7) {
+          throw new Error('V6 backup did not migrate to schema V7');
+        }
+        if (migrated.metadata.databaseSchemaVersion !== 14 || DATABASE_SCHEMA_VERSION !== 14) {
+          throw new Error('Backup migration changed the Dexie database schema version');
+        }
+        if ((migrated.metadata as any).currencyTotals !== undefined) {
+          throw new Error('V7 output must not retain the legacy currencyTotals alias');
+        }
+        if (migrated.metadata.totalsByCurrency?.YER?.totalDebitMinor !== 100 ||
+            migrated.metadata.totalsByCurrency?.YER?.totalCreditMinor !== 100 ||
+            migrated.metadata.totalsByCurrency?.SAR?.totalDebitMinor !== 125) {
+          throw new Error('V7 currency totals do not include the reversed source and posted reversal correctly');
+        }
+        if (migrated.accounts[0].currentBalanceMinor !== 0 || migrated.accounts[1].currentBalanceMinor !== 125) {
+          throw new Error('Account balances changed during V6 -> V7 migration');
+        }
+        if (!(await verifyBackupIntegrityHash(migrated, 7))) {
+          throw new Error('Migrated V7 integrity hash is invalid');
+        }
+
+        const tamperedV7: any = structuredClone(migrated);
+        tamperedV7.transactions[0].reversalTransactionId = 'tampered-reversal-link';
+        if (await verifyBackupIntegrityHash(tamperedV7, 7)) {
+          throw new Error('V7 hash must protect reversal links against tampering');
+        }
+      }
+    );
+
     // 7. Immutability: Original payload is not mutated
     await this.runTest(
       results,
