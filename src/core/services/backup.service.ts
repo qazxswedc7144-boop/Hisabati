@@ -29,6 +29,7 @@ import {
   migrateBackupPayload,
 } from './backup/backup-migrator';
 import { decimalToMinor, minorToDecimal, isValidMinorUnit } from '../money/converter';
+import { getReversalPairIntegrityIssues } from '../utils/financial';
 
 const APP_VERSION = '2.0.0';
 
@@ -84,6 +85,13 @@ export class BackupService {
       totalCreditSum: number;
     }>> = {};
     const accountCurrencyById = new Map(accounts.map(account => [account.id, account.currency]));
+    for (const account of accounts) {
+      const accountTransactions = transactions.filter(trx => trx.accountId === account.id);
+      const reversalIssues = getReversalPairIntegrityIssues(accountTransactions, account.currency || defaultCurrency);
+      if (reversalIssues.length) {
+        throw new Error(`[Financial Integrity] Backup rejected due to invalid reversal pair: ${reversalIssues.map(issue => issue.entityId).join(', ')}`);
+      }
+    }
 
     for (const trx of transactions) {
       const status = trx.status || 'posted';
