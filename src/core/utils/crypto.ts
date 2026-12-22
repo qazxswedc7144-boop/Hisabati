@@ -135,6 +135,25 @@ function buildCanonicalContent(payload: {
       postedAt: t.postedAt,
       updatedAt: t.updatedAt,
     }));
+    // V7 additionally protects immutable-ledger reversal links and legacy money markers.
+    if (payload.schemaVersion >= 7) {
+      base.transactions = (payload.transactions || []).map((t) => ({
+        id: t.id,
+        accountId: t.accountId,
+        amount: t.amount,
+        amountMinor: t.amountMinor,
+        type: t.type,
+        status: t.status,
+        currency: t.currency,
+        date: t.date,
+        operationId: t.operationId,
+        postedAt: t.postedAt,
+        updatedAt: t.updatedAt,
+        reversalTransactionId: t.reversalTransactionId,
+        reversalOfTransactionId: t.reversalOfTransactionId,
+        moneyRepresentation: t.moneyRepresentation,
+      }));
+    }
     // Optional V6 metadata extension: preserve legacy V6 hashes exactly when absent.
     // V7 sorts the canonical currency keys to make its hash independent of insertion order.
     if (payload.schemaVersion >= 7 && payload.totalsByCurrency !== undefined) {
