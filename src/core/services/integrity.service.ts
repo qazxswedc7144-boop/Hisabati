@@ -129,6 +129,9 @@ export class FinancialIntegrityService {
         inconsistencies.push({ type: 'reversal_pair', entityId: issue.entityId,
           details: `خلل في علاقة القيد الأصلي والعكسي: ${issue.message}` });
       }
+      // Do not attempt balance reconstruction from an invalid reversal pair.
+      // The explicit pair findings above are the authoritative integrity result.
+      if (reversalIssues.length > 0) continue;
       const computed = computeAccountMetricsFromTransactions(accountTransactions, accCurrency);
 
       const balanceDiff = Math.abs(account.currentBalance - computed.currentBalance);
