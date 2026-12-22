@@ -454,13 +454,13 @@ export const ImmutableLedgerTestSuite = {
         operationId: `rev004_delete_outbox_${Date.now()}`,
       }, reverseActor);
       const originalDeleteEnqueue = syncEngine.enqueueMutation;
-      const { pendingSideEffectsWorker } = await import('../services/pendingSideEffects.worker');
-      const previousDeleteWorkerProcessing = (pendingSideEffectsWorker as any).isProcessing;
+      const { deletePendingSideEffectsWorker } = await import('../services/pendingSideEffects.worker');
+      const previousDeleteWorkerProcessing = (deletePendingSideEffectsWorker as any).isProcessing;
       let deleteOutboxPersisted = false;
       let deleteSucceeded = false;
       const deleteOperationId = `${deleteOutboxDraft.operationId || deleteOutboxDraft.id}_delete`;
       try {
-        (pendingSideEffectsWorker as any).isProcessing = true;
+        (deletePendingSideEffectsWorker as any).isProcessing = true;
         (syncEngine as any).enqueueMutation = async () => {
           throw new Error('REV004_DELETE_SYNC_QUEUE_OFFLINE');
         };
@@ -477,7 +477,7 @@ export const ImmutableLedgerTestSuite = {
         );
       } finally {
         (syncEngine as any).enqueueMutation = originalDeleteEnqueue;
-        (pendingSideEffectsWorker as any).isProcessing = previousDeleteWorkerProcessing;
+        (deletePendingSideEffectsWorker as any).isProcessing = previousDeleteWorkerProcessing;
         await db.pendingSideEffects.where('sourceId').equals(deleteOutboxDraft.id).delete();
         await db.syncQueue.where('entityId').equals(deleteOutboxDraft.id).delete();
       }
