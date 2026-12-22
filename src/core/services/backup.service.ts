@@ -85,8 +85,14 @@ export class BackupService {
       totalCreditSum: number;
     }>> = {};
     const accountCurrencyById = new Map(accounts.map(account => [account.id, account.currency]));
+    const transactionsByAccount = new Map<string, typeof transactions[number][]>();
+    for (const trx of transactions) {
+      const rows = transactionsByAccount.get(trx.accountId) || [];
+      rows.push(trx);
+      transactionsByAccount.set(trx.accountId, rows);
+    }
     for (const account of accounts) {
-      const accountTransactions = transactions.filter(trx => trx.accountId === account.id);
+      const accountTransactions = transactionsByAccount.get(account.id) || [];
       const reversalIssues = getReversalPairIntegrityIssues(accountTransactions, account.currency || defaultCurrency);
       if (reversalIssues.length) {
         throw new Error(`[Financial Integrity] Backup rejected due to invalid reversal pair: ${reversalIssues.map(issue => issue.entityId).join(', ')}`);
