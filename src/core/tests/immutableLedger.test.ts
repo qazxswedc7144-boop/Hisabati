@@ -454,7 +454,7 @@ export const ImmutableLedgerTestSuite = {
         operationId: `rev004_delete_outbox_${Date.now()}`,
       }, reverseActor);
       const originalDeleteEnqueue = syncEngine.enqueueMutation;
-      const { deletePendingSideEffectsWorker } = await import('../services/pendingSideEffects.worker');
+      const { pendingSideEffectsWorker: deletePendingSideEffectsWorker } = await import('../services/pendingSideEffects.worker');
       const previousDeleteWorkerProcessing = (deletePendingSideEffectsWorker as any).isProcessing;
       let deleteOutboxPersisted = false;
       let deleteSucceeded = false;
