@@ -348,7 +348,7 @@ export async function migrateBackupV6ToV7(payload: unknown): Promise<BackupPaylo
 
     const account = accountsById.get(trx.accountId);
     if (!account) {
-      throw new Error(`[Financial Integrity] Transaction ${trx.id} references a missing account.`);
+      throw new Error(`[Financial Integrity] الحساب غير موجود للقيد ${trx.id} (missing account reference).`);
     }
     const currency = (trx.currency || account.currency || systemCurrency) as CurrencyCode;
     if (account.currency && currency !== account.currency) {
