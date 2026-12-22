@@ -210,6 +210,28 @@ export const ImmutableLedgerTestSuite = {
       addResult(30, 'REV-003: التحقق المركزي يقبل الزوج السليم ويرفض الطرف المفقود أو غير المتطابق',
         validPairAccepted && allPairCorruptionsRejected);
 
+      const brokenLedgerSource: Transaction = {
+        id: 'broken_reversal_integrity_' + Date.now(),
+        accountId: testAccountId,
+        type: 'debit',
+        amount: 2,
+        amountMinor: 2,
+        currency: 'YER',
+        date: '2026-01-01',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: 'reversed',
+        reversalTransactionId: 'missing_reversal_counterpart',
+      };
+      await db.transactions.add(brokenLedgerSource);
+      const brokenLedgerAudit = await integrityService.verifyFinancialIntegrity();
+      const reversalPairReported = brokenLedgerAudit.inconsistencies.some(issue =>
+        issue.type === 'reversal_pair' && issue.entityId === brokenLedgerSource.id
+      );
+      await db.transactions.delete(brokenLedgerSource.id);
+      addResult(31, 'REV-003: خدمة النزاهة تبلغ عن الطرف العكسي المفقود دون إيقاف الفحص باستثناء',
+        !brokenLedgerAudit.valid && reversalPairReported);
+
       const balanceBeforeRepeatedReversal = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
       const repeatedReversal = await transactionEngine.reverseTransaction(reverseSource.id, 'طلب مكرر', reverseActor);
       const reversalCount = await db.transactions.filter(t => t.reversalOfTransactionId === reverseSource.id).count();
