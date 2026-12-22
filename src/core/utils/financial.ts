@@ -105,7 +105,9 @@ export function getReversalPairIntegrityIssues(
 
       const sourceCurrency = source.currency || currency;
       const reversalCurrency = reversal.currency || currency;
-      if (sourceCurrency !== reversalCurrency) addIssue(source.id, 'The original and reversal entries must use the same resolved currency.');
+      if (sourceCurrency !== reversalCurrency || sourceCurrency !== currency || reversalCurrency !== currency) {
+        addIssue(source.id, 'The original and reversal entries must match each other and the account resolved currency.');
+      }
 
       const sourceAmountMinor = source.amountMinor ?? decimalToMinor(source.amount, sourceCurrency as string);
       const reversalAmountMinor = reversal.amountMinor ?? decimalToMinor(reversal.amount, reversalCurrency as string);
