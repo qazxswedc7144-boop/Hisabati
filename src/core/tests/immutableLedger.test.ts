@@ -127,6 +127,9 @@ export const ImmutableLedgerTestSuite = {
         await transactionEngine.deleteTransaction(trxReversedId);
       } catch (e: any) { revDeleteError = e.message; }
       addResult(9, 'يمنع حذف عملية معكوسة (REVERSED)', revDeleteError.includes('لا يمكن حذف'));
+      // This deliberately malformed legacy fixture is only for the immutability checks above.
+      // Remove it before balance reconstruction, which now correctly rejects dangling reversals.
+      await db.transactions.delete(trxReversedId);
 
       // J. POSTED -> postTransaction again -> Idempotent
       const balBeforeDoublePost = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
