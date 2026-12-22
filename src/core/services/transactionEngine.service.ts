@@ -640,13 +640,30 @@ export class FinancialTransactionEngine {
         const sourceSyncOperationId = `${reversalOperationId}_source_update`;
         const reversalSyncOperationId = reversalRecord.operationId || reversalOperationId;
         const outbox = transaction.table('pendingSideEffects');
-        await outbox.put({
+        const persistIfMissing = async (intent: any) => {
+          const existing = await outbox.get(intent.id);
+          if (!existing) {
+            await outbox.add(intent);
+            return;
+          }
+          if (
+            existing.sourceType !== intent.sourceType ||
+            existing.sourceId !== intent.sourceId ||
+            existing.effectType !== intent.effectType ||
+            existing.payload?.action !== intent.payload.action ||
+            existing.payload?.operationId !== intent.payload.operationId
+          ) {
+            throw new Error('Conflicting durable sync intent exists for reversal operation.');
+          }
+          // Keep the original durable record and its retry schedule; do not reset it on idempotent retries.
+        };
+        await persistIfMissing({
           id: `pse_sync_${sourceRecord.id}_reverse_update_${reversalRecord.id}`,
           sourceType: 'transaction', sourceId: sourceRecord.id, effectType: 'SYNC_ENQUEUE',
           payload: { action: 'UPDATE', trx: sourceRecord, operationId: sourceSyncOperationId },
           createdAt: now, retries: 0,
         });
-        await outbox.put({
+        await persistIfMissing({
           id: `pse_sync_${reversalRecord.id}_reverse_create_${sourceRecord.id}`,
           sourceType: 'transaction', sourceId: reversalRecord.id, effectType: 'SYNC_ENQUEUE',
           payload: { action: 'CREATE', trx: reversalRecord, operationId: reversalSyncOperationId },
