@@ -5,7 +5,7 @@
  */
 
 import { db, getDb } from '../database/db';
-import { BackupPayload, BackupMetadata, CurrencyCode } from '@/shared/types';
+import { BackupPayload, BackupMetadata, CurrencyCode, Transaction } from '@/shared/types';
 import {
   calculateBackupPayloadHash,
   verifyBackupIntegrityHash,
@@ -29,6 +29,7 @@ import {
   migrateBackupPayload,
 } from './backup/backup-migrator';
 import { decimalToMinor, minorToDecimal, isValidMinorUnit } from '../money/converter';
+import { getReversalPairIntegrityIssues } from '../utils/financial';
 
 const APP_VERSION = '2.0.0';
 
@@ -84,10 +85,23 @@ export class BackupService {
       totalCreditSum: number;
     }>> = {};
     const accountCurrencyById = new Map(accounts.map(account => [account.id, account.currency]));
+    const transactionsByAccount = new Map<string, Transaction[]>();
+    for (const trx of transactions) {
+      const rows = transactionsByAccount.get(trx.accountId) || [];
+      rows.push(trx);
+      transactionsByAccount.set(trx.accountId, rows);
+    }
+    for (const account of accounts) {
+      const accountTransactions = transactionsByAccount.get(account.id) || [];
+      const reversalIssues = getReversalPairIntegrityIssues(accountTransactions, account.currency || defaultCurrency);
+      if (reversalIssues.length) {
+        throw new Error(`[Financial Integrity] Backup rejected due to invalid reversal pair: ${reversalIssues.map(issue => issue.entityId).join(', ')}`);
+      }
+    }
 
     for (const trx of transactions) {
       const status = trx.status || 'posted';
-      if (status !== 'posted') continue;
+      if (status !== 'posted' && !(status === 'reversed' && trx.reversalTransactionId)) continue;
 
       const trxCurrency = (trx.currency || accountCurrencyById.get(trx.accountId) || defaultCurrency) as CurrencyCode;
       const amountUnits = trx.amountMinor !== undefined && isValidMinorUnit(trx.amountMinor)

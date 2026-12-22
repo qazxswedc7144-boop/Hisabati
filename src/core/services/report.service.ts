@@ -1,3 +1,4 @@
+import { db } from '../database/db';
 import { accountRepository } from '../repositories/account.repository';
 import { transactionRepository } from '../repositories/transaction.repository';
 import { settingsRepository } from '../repositories/settings.repository';
@@ -20,6 +21,7 @@ import {
 import {
   toMinorUnits,
   fromMinorUnits,
+  getReversalPairIntegrityIssues,
 } from '../utils/financial';
 import { resolveDateRange } from '../utils/dateRange';
 import { getCurrencyDecimals } from '../money/currency';
@@ -226,6 +228,10 @@ export class ReportService {
     const allTransactions = await transactionRepository.getByAccountId(
       accountId
     );
+    const reversalIssues = getReversalPairIntegrityIssues(allTransactions, account.currency || 'YER');
+    if (reversalIssues.length) {
+      throw new Error(`[Financial Integrity] Account statement rejected due to invalid reversal pair: ${reversalIssues.map(issue => issue.entityId).join(', ')}`);
+    }
 
     const { decimals } = await resolveReportDecimals({ transactions: allTransactions, accounts: [account] });
 
@@ -260,7 +266,7 @@ export class ReportService {
     for (const trx of allTransactions) {
       // Phase 2 Fix: Only POSTED transactions (and legacy) affect financial reports
       const status = trx.status || 'posted';
-      if (status !== 'posted') continue;
+      if (status !== 'posted' && !(status === 'reversed' && trx.reversalTransactionId)) continue;
 
       const trxAmountMinor = getTrxAmountMinor(trx);
 
@@ -368,13 +374,28 @@ export class ReportService {
       endDate: options.endDate,
     });
 
-    const [accounts, allPeriodTransactions] = await Promise.all([
+    const [accounts, allTransactions] = await Promise.all([
       accountRepository.getAll(true),
-      transactionRepository.getByDateRange(dateRange.startDate, dateRange.endDate),
+      db.transactions.toArray(),
     ]);
-
-    // Phase 2 Fix: Filter for POSTED transactions only for financial summary
-    const periodTransactions = allPeriodTransactions.filter(trx => (trx.status || 'posted') === 'posted');
+    // Group once so validating a large ledger remains O(transactions + accounts).
+    const transactionsByAccount = new Map<string, Transaction[]>();
+    for (const trx of allTransactions) {
+      const rows = transactionsByAccount.get(trx.accountId) || [];
+      rows.push(trx);
+      transactionsByAccount.set(trx.accountId, rows);
+    }
+    // Validate complete account ledgers before applying the date window because a
+    // reversal may be paired with an original transaction outside the report period.
+    for (const account of accounts) {
+      const accountTransactions = transactionsByAccount.get(account.id) || [];
+      const reversalIssues = getReversalPairIntegrityIssues(accountTransactions, account.currency || 'YER');
+      if (reversalIssues.length) {
+        throw new Error(`[Financial Integrity] Financial summary rejected due to invalid reversal pair: ${reversalIssues.map(issue => issue.entityId).join(', ')}`);
+      }
+    }
+    const allPeriodTransactions = allTransactions.filter(trx => trx.date >= dateRange.startDate && trx.date <= dateRange.endDate);
+    const periodTransactions = allPeriodTransactions.filter(trx => (trx.status || 'posted') === 'posted' || (trx.status === 'reversed' && Boolean(trx.reversalTransactionId)));
 
     const { currency, decimals } = await resolveReportDecimals({ transactions: periodTransactions, accounts });
 
