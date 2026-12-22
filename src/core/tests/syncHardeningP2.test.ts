@@ -236,7 +236,7 @@ describe('Sync Engine Hardening P2 - State Machine & Revisions', () => {
 
       const acc = await db.accounts.get('acc_deleted');
       expect(acc).toBeUndefined(); // Tombstone protected against resurrection
-    });;
+    });
   });
 
   describe('SYNC-10: Deterministic Revision Race & Readback Integrity Closure', () => {
