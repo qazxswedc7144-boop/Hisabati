@@ -12,6 +12,7 @@ import {
 import { BackupPayload, BackupMetadata } from '@/shared/types';
 import { Account, Transaction, SettingsEntry, CurrencyCode } from '@/shared/types';
 import { decimalToMinor, minorToDecimal } from '../../money/converter';
+import { getReversalPairIntegrityIssues } from '../../utils/financial';
 
 /**
  * Extracts and resolves the backup schema version from metadata.
@@ -230,20 +231,6 @@ export function migrateBackupV5ToV6(payload: unknown): BackupPayload {
         : decimalToMinor(t.amount || 0, currency as string);
 
       const status = t.status || 'posted';
-      const group = totalsByCurrency[currency] || {
-        totalDebitMinor: 0,
-        totalCreditMinor: 0,
-        totalDebitSum: 0,
-        totalCreditSum: 0,
-      };
-      if (status === 'posted' || (status === 'reversed' && t.reversalTransactionId)) {
-        if (t.type === 'debit') group.totalDebitMinor += minor;
-        else if (t.type === 'credit') group.totalCreditMinor += minor;
-      }
-      group.totalDebitSum = minorToDecimal(group.totalDebitMinor, currency);
-      group.totalCreditSum = minorToDecimal(group.totalCreditMinor, currency);
-      totalsByCurrency[currency] = group;
-
       return {
         ...t,
         currency: currency as CurrencyCode,
@@ -251,6 +238,31 @@ export function migrateBackupV5ToV6(payload: unknown): BackupPayload {
         status,
       } as Transaction;
     });
+  }
+
+  // Validate complete reversal pairs after currency and minor-unit normalization.
+  for (const account of migrated.accounts || []) {
+    const accountTransactions = (migrated.transactions || []).filter(t => t.accountId === account.id);
+    const reversalIssues = getReversalPairIntegrityIssues(accountTransactions, account.currency || systemCurrency);
+    if (reversalIssues.length) {
+      throw new Error(`[Financial Integrity] Backup migration rejected due to invalid reversal pair: ${reversalIssues.map(issue => issue.entityId).join(', ')}`);
+    }
+  }
+
+  // Derive currency-separated totals only from validated posted ledger entries.
+  for (const t of migrated.transactions || []) {
+    const currency = (t.currency || systemCurrency) as CurrencyCode;
+    const status = t.status || 'posted';
+    if (status !== 'posted' && !(status === 'reversed' && Boolean(t.reversalTransactionId))) continue;
+    const minor = Math.abs(t.amountMinor || 0);
+    const group = totalsByCurrency[currency] || {
+      totalDebitMinor: 0, totalCreditMinor: 0, totalDebitSum: 0, totalCreditSum: 0,
+    };
+    if (t.type === 'debit') group.totalDebitMinor += minor;
+    else if (t.type === 'credit') group.totalCreditMinor += minor;
+    group.totalDebitSum = minorToDecimal(group.totalDebitMinor, currency);
+    group.totalCreditSum = minorToDecimal(group.totalCreditMinor, currency);
+    totalsByCurrency[currency] = group;
   }
 
   const defaultTotals = totalsByCurrency[systemCurrency] || {
