@@ -495,6 +495,7 @@ export const ImmutableLedgerTestSuite = {
         reversalCreateIntent?.payload?.action === 'CREATE' &&
         (await db.transactions.get(outboxFailureSource!.id))?.status === 'reversed'
       ));
+      await db.pendingSideEffects.where('sourceId').anyOf([outboxFailureSource!.id, outboxFailureReversal!.id]).delete();
       await transactionEngine.recalculateAccountBalance(testAccountId, 'YER');
 
       // K. Failure during postTransaction -> Rollback
