@@ -378,10 +378,17 @@ export class ReportService {
       accountRepository.getAll(true),
       db.transactions.toArray(),
     ]);
+    // Group once so validating a large ledger remains O(transactions + accounts).
+    const transactionsByAccount = new Map<string, Transaction[]>();
+    for (const trx of allTransactions) {
+      const rows = transactionsByAccount.get(trx.accountId) || [];
+      rows.push(trx);
+      transactionsByAccount.set(trx.accountId, rows);
+    }
     // Validate complete account ledgers before applying the date window because a
     // reversal may be paired with an original transaction outside the report period.
     for (const account of accounts) {
-      const accountTransactions = allTransactions.filter(trx => trx.accountId === account.id);
+      const accountTransactions = transactionsByAccount.get(account.id) || [];
       const reversalIssues = getReversalPairIntegrityIssues(accountTransactions, account.currency || 'YER');
       if (reversalIssues.length) {
         throw new Error(`[Financial Integrity] Financial summary rejected due to invalid reversal pair: ${reversalIssues.map(issue => issue.entityId).join(', ')}`);
