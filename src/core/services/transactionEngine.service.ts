@@ -614,6 +614,10 @@ export class FinancialTransactionEngine {
     const normalizedReason = reason.trim();
     if (!normalizedReason) throw new Error('سبب عكس القيد مطلوب');
 
+    await rbacGuard.assertPermission('transactions:reverse', {
+      actor: currentActor, targetType: 'transaction', targetId: id,
+      details: `عكس القيد المالي ${id}`,
+    });
     await rbacGuard.assertPermission('transactions:create', {
       actor: currentActor, targetType: 'transaction', targetId: id,
       details: `إنشاء قيد عكسي للعملية ${id}`,
@@ -1018,7 +1022,7 @@ export class FinancialTransactionEngine {
 
     const fallbackSystemCurrency = await settingsRepository.get<CurrencyCode>('currency', 'YER');
     const activeDb = getDb();
-    const deletedTransaction = await activeDb.transaction('rw', activeDb.transactions, activeDb.accounts, activeDb.financialAuditLogs, activeDb.settings, async (transaction) => {
+    const deletedTransaction = await activeDb.transaction('rw', activeDb.transactions, activeDb.accounts, activeDb.financialAuditLogs, activeDb.settings, activeDb.pendingSideEffects, async (transaction) => {
       const trxToDelete = await transaction.table('transactions').get(id) as Transaction | undefined;
       if (!trxToDelete) return undefined;
 
@@ -1088,11 +1092,27 @@ export class FinancialTransactionEngine {
       } catch (e) {
         console.warn('Permanent tombstone write warning:', e);
       }
+
+      // Persist DELETE intent in the same Dexie transaction as the local deletion.
+      // Use a distinct idempotency key so an older pending CREATE is never mistaken for DELETE.
+      if (!options?.isRemote) {
+        const deleteOperationId = `${trxToDelete.operationId || trxToDelete.id}_delete`;
+        await transaction.table('pendingSideEffects').put({
+          id: `pse_sync_${trxToDelete.id}_delete`,
+          sourceType: 'transaction',
+          sourceId: trxToDelete.id,
+          effectType: 'SYNC_ENQUEUE',
+          payload: { action: 'DELETE', trx: { id: trxToDelete.id }, operationId: deleteOperationId },
+          createdAt: new Date().toISOString(),
+          retries: 0,
+        });
+      }
       return trxToDelete;
     });
 
     if (deletedTransaction && !options?.isRemote) {
-      await this.enqueueSyncMutation('transaction', id, 'DELETE', { id }, deletedTransaction.operationId);
+      const deleteOperationId = `${deletedTransaction.operationId || deletedTransaction.id}_delete`;
+      await this.enqueueSyncMutation('transaction', id, 'DELETE', { id }, deleteOperationId);
     }
 
     return Boolean(deletedTransaction);
