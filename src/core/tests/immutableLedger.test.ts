@@ -197,6 +197,7 @@ export const ImmutableLedgerTestSuite = {
         { mutate: { accountId: 'wrong_account' } },
         { mutate: { type: 'debit' } },
         { mutate: { currency: 'SAR' } },
+        { rows: [{ ...integritySource, currency: 'SAR' }, { ...integrityReversal, currency: 'SAR' }] },
         { mutate: { amountMinor: 1251 } },
         { mutate: { amount: 12.51 } },
         { mutate: { moneyRepresentation: 'legacy-2dp' } },
