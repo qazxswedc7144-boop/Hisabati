@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { notificationService } from '../services/messaging/notification.service';
 import { getDb } from '../database/db';
+import { tenantService } from '../services/TenantService';
 
 describe('Notification Idempotency Race Condition Test', () => {
   beforeEach(async () => {
+    await tenantService.switchToLocalMode();
     const db = getDb();
     await db.inAppNotifications.clear();
   });
