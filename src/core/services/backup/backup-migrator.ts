@@ -219,7 +219,6 @@ export function migrateBackupV5ToV6(payload: unknown): BackupPayload {
     totalDebitSum: number;
     totalCreditSum: number;
   }>> = {};
-  const txs = Array.isArray(migrated.transactions) ? migrated.transactions : [];
 
   if (Array.isArray(migrated.transactions)) {
     migrated.transactions = migrated.transactions.map(t => {
