@@ -187,7 +187,7 @@ export class BackupMigratorTestSuite {
       }
     );
 
-    // REV-001: V5 -> V6 migration must not combine minor units across currencies.
+    // REV-001: V5 -> V7 migration must not combine minor units across currencies.
     await this.runTest(
       results,
       'MIG-07',
@@ -220,8 +220,8 @@ export class BackupMigratorTestSuite {
         if (migrated.metadata.totalDebitMinor !== 100) {
           throw new Error('Legacy scalar totalDebitMinor must represent the default YER currency only');
         }
-        if (migrated.metadata.totalDebitSum !== 1500) {
-          throw new Error('V5 decimal totals must remain unchanged so the original V5 integrity hash stays verifiable');
+        if (migrated.metadata.totalDebitSum !== 100) {
+          throw new Error('V7 scalar totals must represent the default YER currency only after re-signing');
         }
       }
     );
