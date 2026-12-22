@@ -41,13 +41,36 @@ describe('Sync Engine Hardening Part 2: Conflict & Financial Boundary', () => {
   });
 
   const setupCloudMock = (remoteData: any) => {
+    let storedCloudContent: any = null;
+    let storedCloudMetadata: any = {};
+    const clone = <T>(value: T): T => value == null ? value : structuredClone(value);
+
     vi.spyOn(googleDriveService, 'isConnected').mockReturnValue(true);
-    vi.spyOn(googleDriveService, 'listFiles').mockResolvedValue([
-      { id: 'f1', name: 'hisabati_sync_state.json', mimeType: 'application/json', createdTime: new Date().toISOString(), modifiedTime: new Date().toISOString() }
+    vi.spyOn(googleDriveService, 'listFiles').mockImplementation(async () => [
+      {
+        id: 'f1',
+        name: 'hisabati_sync_state.json',
+        mimeType: 'application/json',
+        createdTime: new Date().toISOString(),
+        modifiedTime: new Date().toISOString(),
+        metadata: { revision: storedCloudMetadata.revision ?? remoteData?.revision ?? 0 }
+      } as any
     ]);
-    vi.spyOn(googleDriveService, 'downloadJsonFile').mockResolvedValue(remoteData);
-    vi.spyOn(googleDriveService, 'updateJsonFile').mockResolvedValue({ id: 'f1', name: 'hisabati_sync_state.json' });
-    vi.spyOn(googleDriveService, 'uploadJsonFile').mockResolvedValue({ id: 'f1', name: 'hisabati_sync_state.json' });
+    vi.spyOn(googleDriveService, 'downloadJsonFile').mockImplementation(async () => {
+      return clone(storedCloudContent !== null ? storedCloudContent : remoteData);
+    });
+    const persistCloudContent = (content: any, metadata?: any) => {
+      storedCloudContent = clone(content);
+      storedCloudMetadata = clone(metadata ?? {});
+    };
+    vi.spyOn(googleDriveService, 'updateJsonFile').mockImplementation(async (id, name, content, metadata) => {
+      persistCloudContent(content, metadata);
+      return { id, name };
+    });
+    vi.spyOn(googleDriveService, 'uploadJsonFile').mockImplementation(async (name, content, metadata) => {
+      persistCloudContent(content, metadata);
+      return { id: 'f1', name };
+    });
   };
 
   it('SHOULD maintain balance integrity and enforce boundary after multiple remote updates', async () => {
