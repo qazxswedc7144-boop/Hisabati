@@ -5,6 +5,7 @@ import { integrityService } from '../services/integrity.service';
 import { syncEngine } from '../services/syncEngine.service';
 import { tenantService } from '../services/TenantService';
 import { Transaction, TransactionStatus } from '@/shared/types';
+import { getReversalPairIntegrityIssues } from '../utils/financial';
 
 export interface ImmutableLedgerTestResult {
   total: number;
@@ -175,6 +176,39 @@ export const ImmutableLedgerTestSuite = {
           sourceStatementRow?.runningBalanceMinor === balanceBeforeReverseSource + (reverseSource.amountMinor || 250) &&
           reversalStatementRow?.runningBalanceMinor === balanceBeforeReverseSource
       );
+
+      const integritySource: Transaction = {
+        id: 'pair_integrity_source', accountId: 'pair_integrity_account', type: 'debit',
+        amount: 12.5, amountMinor: 1250, currency: 'USD', date: '2026-01-01',
+        createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+        status: 'reversed', reversalTransactionId: 'pair_integrity_reversal',
+      };
+      const integrityReversal: Transaction = {
+        id: 'pair_integrity_reversal', accountId: 'pair_integrity_account', type: 'credit',
+        amount: 12.5, amountMinor: 1250, currency: 'USD', date: '2026-01-02',
+        createdAt: '2026-01-02T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z',
+        status: 'posted', reversalOfTransactionId: 'pair_integrity_source',
+      };
+      const validPairAccepted = getReversalPairIntegrityIssues([integritySource, integrityReversal], 'USD').length === 0;
+      const pairCorruptions: Array<{ mutate?: Partial<Transaction>; rows?: Transaction[] }> = [
+        { rows: [integritySource] },
+        { mutate: { status: 'draft' } },
+        { mutate: { reversalOfTransactionId: 'wrong_source' } },
+        { mutate: { accountId: 'wrong_account' } },
+        { mutate: { type: 'debit' } },
+        { mutate: { currency: 'SAR' } },
+        { mutate: { amountMinor: 1251 } },
+        { mutate: { amount: 12.51 } },
+        { mutate: { moneyRepresentation: 'legacy-2dp' } },
+      ];
+      const allPairCorruptionsRejected = pairCorruptions.every(corruption =>
+        getReversalPairIntegrityIssues(
+          corruption.rows || [integritySource, { ...integrityReversal, ...(corruption.mutate || {}) }],
+          'USD'
+        ).length > 0
+      );
+      addResult(30, 'REV-003: التحقق المركزي يقبل الزوج السليم ويرفض الطرف المفقود أو غير المتطابق',
+        validPairAccepted && allPairCorruptionsRejected);
 
       const balanceBeforeRepeatedReversal = (await db.accounts.get(testAccountId))?.currentBalanceMinor;
       const repeatedReversal = await transactionEngine.reverseTransaction(reverseSource.id, 'طلب مكرر', reverseActor);
@@ -387,17 +421,12 @@ export const ImmutableLedgerTestSuite = {
       }
       addResult(22, 'REV-003: تعطل queue يحفظ نية UPDATE وCREATE بمعرفي مزامنة مستقلين', bothSyncIntentsPersisted);
 
-      // REV-003 integration: if durable outbox storage itself fails, report the failure
-      // and still attempt to persist the second (CREATE) intent after the first (UPDATE) fails.
-      const outboxFailureSource = await transactionEngine.createTransaction({
-        accountId: testAccountId, type: 'debit', amount: 35, status: 'posted',
-        date: '2026-01-02', operationId: 'rev003_outbox_failure_source_' + Date.now(),
-      }, reverseActor);
+      // The source CREATE intent and both reversal intents must coexist durably.
       const originalSyncEnqueueForFailure = syncEngine.enqueueMutation;
       const originalPendingAdd = db.pendingSideEffects.add;
       let enqueueAttempts = 0;
-      let outboxWriteAttempts = 0;
-      let outboxFailureReported = false;
+      let fallbackAddAttempts = 0;
+      let outboxFailureSource: Transaction | undefined;
       let outboxFailureReversal: Transaction | undefined;
       try {
         (syncEngine as any).enqueueMutation = async () => {
@@ -405,28 +434,39 @@ export const ImmutableLedgerTestSuite = {
           throw new Error('REV003_SYNC_QUEUE_OFFLINE');
         };
         (db.pendingSideEffects as any).add = async () => {
-          outboxWriteAttempts++;
-          throw new Error('REV003_OUTBOX_STORAGE_FAILURE');
+          fallbackAddAttempts++;
+          throw new Error('REV003_UNEXPECTED_FALLBACK_ADD');
         };
-        try {
-          await transactionEngine.reverseTransaction(outboxFailureSource.id, 'اختبار فشل تخزين outbox', reverseActor);
-        } catch (error) {
-          outboxFailureReported = error instanceof AggregateError;
-        }
+        outboxFailureSource = await transactionEngine.createTransaction({
+          accountId: testAccountId, type: 'debit', amount: 35, status: 'posted',
+          date: '2026-01-02', operationId: 'rev003_outbox_failure_source_' + Date.now(),
+        }, reverseActor);
+        outboxFailureReversal = await transactionEngine.reverseTransaction(
+          outboxFailureSource.id, 'اختبار حفظ outbox الذري', reverseActor
+        );
       } finally {
         (syncEngine as any).enqueueMutation = originalSyncEnqueueForFailure;
         (db.pendingSideEffects as any).add = originalPendingAdd;
       }
-      outboxFailureReversal = await db.transactions
-        .filter(t => t.reversalOfTransactionId === outboxFailureSource.id)
-        .first();
-      addResult(23, 'REV-003: فشل outbox لا يُبتلع وتتم محاولة حفظ نية القيدين', Boolean(
-        outboxFailureReported &&
-        enqueueAttempts === 2 &&
-        outboxWriteAttempts === 2 &&
-        outboxFailureSource.id &&
-        (await db.transactions.get(outboxFailureSource.id))?.status === 'reversed' &&
-        outboxFailureReversal?.status === 'posted'
+      const atomicOutboxRows = await db.pendingSideEffects.toArray();
+      const originalCreateIntent = atomicOutboxRows.find(item =>
+        item.sourceId === outboxFailureSource?.id && item.payload?.action === 'CREATE' &&
+        item.payload?.operationId === outboxFailureSource?.operationId
+      );
+      const sourceUpdateIntent = atomicOutboxRows.find(item =>
+        item.sourceId === outboxFailureSource?.id &&
+        item.payload?.operationId === `reverse_${outboxFailureSource?.id}_source_update`
+      );
+      const reversalCreateIntent = atomicOutboxRows.find(item =>
+        item.sourceId === outboxFailureReversal?.id &&
+        item.payload?.operationId === `reverse_${outboxFailureSource?.id}`
+      );
+      addResult(23, 'REV-003: outbox ذري يحفظ CREATE الأصلي وUPDATE وCREATE للعكس دون تصادم', Boolean(
+        enqueueAttempts === 3 && fallbackAddAttempts === 0 &&
+        originalCreateIntent?.payload?.action === 'CREATE' &&
+        sourceUpdateIntent?.payload?.action === 'UPDATE' &&
+        reversalCreateIntent?.payload?.action === 'CREATE' &&
+        (await db.transactions.get(outboxFailureSource!.id))?.status === 'reversed'
       ));
       await transactionEngine.recalculateAccountBalance(testAccountId, 'YER');
 
