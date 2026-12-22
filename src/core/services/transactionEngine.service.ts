@@ -630,12 +630,29 @@ export class FinancialTransactionEngine {
     let reversal: Transaction | undefined;
     let accountAfter: Account | undefined;
 
-    await activeDb.transaction('rw', activeDb.transactions, activeDb.accounts, activeDb.settings, activeDb.financialAuditLogs, async (transaction) => {
+    await activeDb.transaction('rw', activeDb.transactions, activeDb.accounts, activeDb.settings, activeDb.financialAuditLogs, activeDb.pendingSideEffects, async (transaction) => {
       const txTable = transaction.table('transactions');
       const source = await txTable.get(id) as Transaction | undefined;
       if (!source) throw new Error('القيد الأصلي غير موجود');
 
       const linkedReversals = await txTable.filter((row: Transaction) => row.reversalOfTransactionId === id).toArray() as Transaction[];
+      const persistReversalSyncIntents = async (sourceRecord: Transaction, reversalRecord: Transaction) => {
+        const sourceSyncOperationId = `${reversalOperationId}_source_update`;
+        const reversalSyncOperationId = reversalRecord.operationId || reversalOperationId;
+        const outbox = transaction.table('pendingSideEffects');
+        await outbox.put({
+          id: `pse_sync_${sourceRecord.id}_reverse_update_${reversalRecord.id}`,
+          sourceType: 'transaction', sourceId: sourceRecord.id, effectType: 'SYNC_ENQUEUE',
+          payload: { action: 'UPDATE', trx: sourceRecord, operationId: sourceSyncOperationId },
+          createdAt: now, retries: 0,
+        });
+        await outbox.put({
+          id: `pse_sync_${reversalRecord.id}_reverse_create_${sourceRecord.id}`,
+          sourceType: 'transaction', sourceId: reversalRecord.id, effectType: 'SYNC_ENQUEUE',
+          payload: { action: 'CREATE', trx: reversalRecord, operationId: reversalSyncOperationId },
+          createdAt: now, retries: 0,
+        });
+      };
       if (source.reversalTransactionId) {
         if (source.status !== 'reversed' || linkedReversals.length !== 1) {
           throw new Error('حالة عكس القيد غير متسقة؛ يلزم فحص سجل التدقيق قبل المتابعة');
@@ -693,6 +710,7 @@ export class FinancialTransactionEngine {
         reversal = existingReversal;
         sourceAfter = source;
         accountAfter = sourceAccount;
+        await persistReversalSyncIntents(source, existingReversal);
         return;
       }
       if (linkedReversals.length > 0) throw new Error('يوجد قيد عكسي مرتبط دون رابط على القيد الأصلي');
@@ -773,6 +791,8 @@ export class FinancialTransactionEngine {
       sourceAfter = updatedSource;
       reversal = reversalRecord;
       accountAfter = await transaction.table('accounts').get(source.accountId);
+      // Persist both sync intents in the same Dexie commit as the reversal and audit event.
+      await persistReversalSyncIntents(updatedSource, reversalRecord);
     });
 
     if (!sourceAfter || !reversal || !accountAfter) throw new Error('تعذر إكمال عملية عكس القيد');
