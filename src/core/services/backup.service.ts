@@ -122,12 +122,15 @@ export class BackupService {
       totalsByCurrency[trxCurrency] = group;
     }
 
-    const defaultTotals = totalsByCurrency[defaultCurrency] || {
-      totalDebitMinor: 0,
-      totalCreditMinor: 0,
-      totalDebitSum: 0,
-      totalCreditSum: 0,
-    };
+    if (!totalsByCurrency[defaultCurrency]) {
+      totalsByCurrency[defaultCurrency] = {
+        totalDebitMinor: 0,
+        totalCreditMinor: 0,
+        totalDebitSum: 0,
+        totalCreditSum: 0,
+      };
+    }
+    const defaultTotals = totalsByCurrency[defaultCurrency]!;
     const totalDebitSum = defaultTotals.totalDebitSum;
     const totalCreditSum = defaultTotals.totalCreditSum;
     const totalDebitMinor = defaultTotals.totalDebitMinor;
