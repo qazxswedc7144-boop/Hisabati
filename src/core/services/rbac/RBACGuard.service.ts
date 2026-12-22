@@ -71,6 +71,7 @@ const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
     'transactions:create',
     'transactions:update',
     'transactions:delete',
+    'transactions:reverse',
     'receipts:read',
     'receipts:create',
     'receipts:update',
