@@ -303,6 +303,30 @@ export class BackupMigratorTestSuite {
           throw new Error('Migrated V7 integrity hash is invalid');
         }
 
+
+        // Legacy PR #17 V6 shape: currencyTotals exists, totalsByCurrency does not.
+        // The V6 hash does not authenticate this alias; migration must derive canonical totals from ledger rows.
+        const aliasOnlyV6: any = structuredClone(v6);
+        delete aliasOnlyV6.metadata.totalsByCurrency;
+        delete aliasOnlyV6.metadata.totalDebitMinor;
+        delete aliasOnlyV6.metadata.totalCreditMinor;
+        aliasOnlyV6.metadata.currencyTotals = {
+          YER: { totalDebitMinor: 999, totalCreditMinor: 0, totalDebit: 999, totalCredit: 0 },
+          SAR: { totalDebitMinor: 999, totalCreditMinor: 0, totalDebit: 9.99, totalCredit: 0 },
+        };
+        aliasOnlyV6.metadata.integrityHash = await calculateBackupPayloadHash(aliasOnlyV6);
+        if (!(await verifyBackupIntegrityHash(aliasOnlyV6, 6))) {
+          throw new Error('Legacy V6 currencyTotals-only hash did not verify');
+        }
+        const aliasMigrated = await migrateBackupPayload(aliasOnlyV6);
+        if ((aliasMigrated.metadata as any).currencyTotals !== undefined ||
+            aliasMigrated.metadata.totalsByCurrency?.YER?.totalDebitMinor !== 100 ||
+            aliasMigrated.metadata.totalsByCurrency?.YER?.totalCreditMinor !== 100 ||
+            aliasMigrated.metadata.totalsByCurrency?.SAR?.totalDebitMinor !== 125 ||
+            !(await verifyBackupIntegrityHash(aliasMigrated, 7))) {
+          throw new Error('Legacy currencyTotals alias was not safely normalized into ledger-derived V7 totals');
+        }
+
         const tamperedV7: any = structuredClone(migrated);
         tamperedV7.transactions[0].reversalTransactionId = 'tampered-reversal-link';
         if (await verifyBackupIntegrityHash(tamperedV7, 7)) {
