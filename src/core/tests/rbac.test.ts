@@ -94,24 +94,29 @@ export class RBACTestSuite {
           // Owner has full power
           if (!rbacGuard.hasPermission(ownerActor, 'team:manage_roles')) throw new Error('Owner must have team:manage_roles');
           if (!rbacGuard.hasPermission(ownerActor, 'transactions:delete')) throw new Error('Owner must have transactions:delete');
+          if (!rbacGuard.hasPermission(ownerActor, 'transactions:reverse')) throw new Error('Owner must have transactions:reverse');
+          if (!rbacGuard.hasPermission(adminActor, 'transactions:reverse')) throw new Error('Admin must have transactions:reverse');
 
           // Admin
           if (!rbacGuard.hasPermission(adminActor, 'team:manage_members')) throw new Error('Admin must have team:manage_members');
           if (!rbacGuard.hasPermission(adminActor, 'accounts:create')) throw new Error('Admin must have accounts:create');
 
           // Accountant
+          if (rbacGuard.hasPermission(accountantActor, 'transactions:reverse')) throw new Error('Accountant MUST NOT have transactions:reverse');
           if (!rbacGuard.hasPermission(accountantActor, 'transactions:create')) throw new Error('Accountant must have transactions:create');
           if (!rbacGuard.hasPermission(accountantActor, 'receipts:convert')) throw new Error('Accountant must have receipts:convert');
           if (rbacGuard.hasPermission(accountantActor, 'team:manage_members')) throw new Error('Accountant MUST NOT have team:manage_members');
           if (rbacGuard.hasPermission(accountantActor, 'team:manage_roles')) throw new Error('Accountant MUST NOT have team:manage_roles');
 
           // Employee
+          if (rbacGuard.hasPermission(employeeActor, 'transactions:reverse')) throw new Error('Employee MUST NOT have transactions:reverse');
           if (!rbacGuard.hasPermission(employeeActor, 'transactions:create')) throw new Error('Employee should be allowed to create transaction');
           if (rbacGuard.hasPermission(employeeActor, 'transactions:delete')) throw new Error('Employee MUST NOT be allowed to delete transactions');
           if (rbacGuard.hasPermission(employeeActor, 'transactions:update')) throw new Error('Employee MUST NOT be allowed to update transactions');
           if (rbacGuard.hasPermission(employeeActor, 'receipts:convert')) throw new Error('Employee MUST NOT be allowed to convert receipts');
 
           // Viewer
+          if (rbacGuard.hasPermission(viewerActor, 'transactions:reverse')) throw new Error('Viewer MUST NOT have transactions:reverse');
           if (!rbacGuard.hasPermission(viewerActor, 'transactions:read')) throw new Error('Viewer must have transactions:read');
           if (rbacGuard.hasPermission(viewerActor, 'transactions:create')) throw new Error('Viewer MUST NOT have transactions:create');
           if (rbacGuard.hasPermission(viewerActor, 'transactions:update')) throw new Error('Viewer MUST NOT have transactions:update');

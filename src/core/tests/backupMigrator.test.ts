@@ -96,7 +96,7 @@ export class BackupMigratorTestSuite {
     await this.runTest(
       results,
       'MIG-03',
-      'ترحيل نسخة V1 إلى V3 مع ضبط ثوابت المخطط والمستند المالي',
+      'ترحيل نسخة V1 إلى V7 مع ضبط ثوابت المخطط والمستند المالي',
       async () => {
         const p1 = createMockPayload({ schemaVersion: 1 });
         const migrated = await migrateBackupPayload(p1);
@@ -120,7 +120,7 @@ export class BackupMigratorTestSuite {
     await this.runTest(
       results,
       'MIG-04',
-      'ترحيل نسخة V2 إلى V5 بنجاح وتعيين القيم الافتراضية',
+      'ترحيل نسخة V2 إلى V7 بنجاح وتعيين القيم الافتراضية',
       async () => {
         const p2 = createMockPayload({ schemaVersion: 2 });
         const migrated = await migrateBackupPayload(p2);
@@ -137,11 +137,11 @@ export class BackupMigratorTestSuite {
       }
     );
 
-    // 5. V5 → V5 Idempotent Pass-through
+    // 5. V7 → V7 Idempotent Pass-through
     await this.runTest(
       results,
       'MIG-05',
-      'توافق النسخة الحالية V5 مع نفسها دون تشويه أي حقول',
+      'توافق النسخة الحالية V7 مع نفسها دون تشويه أي حقول',
       async () => {
         const p5 = createMockPayload({
           backupSchemaVersion: BACKUP_SCHEMA_VERSION,
@@ -157,11 +157,11 @@ export class BackupMigratorTestSuite {
       }
     );
 
-    // 6. Future V6 and V99 Rejection
+    // 6. Future V8 and V99 Rejection
     await this.runTest(
       results,
       'MIG-06',
-      'رفض النسخ المستقبلية V6 أو V99 فورياً وحماية البيانات من الرجوع للخلف',
+      'رفض النسخ المستقبلية V8 أو V99 فورياً وحماية البيانات من الرجوع للخلف',
       async () => {
         const futurePayload6 = createMockPayload({ backupSchemaVersion: BACKUP_SCHEMA_VERSION + 1 });
         let rejected6 = false;
@@ -187,7 +187,7 @@ export class BackupMigratorTestSuite {
       }
     );
 
-    // REV-001: V5 -> V6 migration must not combine minor units across currencies.
+    // REV-001: V5 -> V7 migration must not combine minor units across currencies.
     await this.runTest(
       results,
       'MIG-07',
@@ -220,8 +220,117 @@ export class BackupMigratorTestSuite {
         if (migrated.metadata.totalDebitMinor !== 100) {
           throw new Error('Legacy scalar totalDebitMinor must represent the default YER currency only');
         }
-        if (migrated.metadata.totalDebitSum !== 1500) {
-          throw new Error('V5 decimal totals must remain unchanged so the original V5 integrity hash stays verifiable');
+        if (migrated.metadata.totalDebitSum !== 100) {
+          throw new Error('V7 scalar totals must represent the default YER currency only after re-signing');
+        }
+      }
+    );
+
+
+    // 8. V6 -> V7: preserve reversal pairs, separate currencies, and re-sign only after migration.
+    await this.runTest(
+      results,
+      'MIG-09',
+      'ترحيل V6 إلى V7 يحفظ زوج العكس والعملات المتعددة ويعيد توقيع Hash',
+      async () => {
+        const timestamp = '2026-02-01T00:00:00.000Z';
+        const v6: any = createMockPayload({
+          backupSchemaVersion: 6,
+          schemaVersion: 6,
+          databaseSchemaVersion: 14,
+          financialFormatVersion: 1,
+          accountCount: 2,
+          transactionCount: 3,
+          totalDebitSum: 100,
+          totalCreditSum: 100,
+          totalDebitMinor: 100,
+          totalCreditMinor: 100,
+        });
+        v6.settings = [{ id: 'currency', key: 'currency', value: 'YER', updatedAt: timestamp }];
+        v6.accounts = [
+          { id: 'v6_yer', name: 'YER ledger', currency: 'YER', currentBalance: 0, currentBalanceMinor: 0, archived: 0, updatedAt: timestamp },
+          { id: 'v6_sar', name: 'SAR ledger', currency: 'SAR', currentBalance: 1.25, currentBalanceMinor: 125, archived: 0, updatedAt: timestamp },
+        ];
+        v6.transactions = [
+          {
+            id: 'v6_yer_source', accountId: 'v6_yer', amount: 100, amountMinor: 100,
+            type: 'debit', currency: 'YER', status: 'reversed', reversalTransactionId: 'v6_yer_reversal',
+            date: '2026-02-01', operationId: 'v6-y-source', updatedAt: timestamp,
+          },
+          {
+            id: 'v6_yer_reversal', accountId: 'v6_yer', amount: 100, amountMinor: 100,
+            type: 'credit', currency: 'YER', status: 'posted', reversalOfTransactionId: 'v6_yer_source',
+            date: '2026-02-02', operationId: 'v6-y-reversal', updatedAt: timestamp,
+          },
+          {
+            id: 'v6_sar_debit', accountId: 'v6_sar', amount: 1.25, amountMinor: 125,
+            type: 'debit', currency: 'SAR', status: 'posted',
+            date: '2026-02-01', operationId: 'v6-sar-debit', updatedAt: timestamp,
+          },
+        ];
+        v6.metadata.totalsByCurrency = {
+          YER: { totalDebitMinor: 100, totalCreditMinor: 100, totalDebitSum: 100, totalCreditSum: 100 },
+          SAR: { totalDebitMinor: 125, totalCreditMinor: 0, totalDebitSum: 1.25, totalCreditSum: 0 },
+        };
+        // Legacy alias is deliberately conflicting and must be ignored, then removed.
+        v6.metadata.currencyTotals = { YER: { totalDebitMinor: 999, totalCreditMinor: 0 } };
+
+        const { calculateBackupPayloadHash, verifyBackupIntegrityHash } = await import('../utils/crypto');
+        v6.metadata.integrityHash = await calculateBackupPayloadHash(v6);
+        if (!(await verifyBackupIntegrityHash(v6, 6))) {
+          throw new Error('Fixture V6 hash must verify before migration');
+        }
+
+        const migrated = await migrateBackupPayload(v6);
+        if (migrated.metadata.backupSchemaVersion !== 7 || migrated.metadata.schemaVersion !== 7) {
+          throw new Error('V6 backup did not migrate to schema V7');
+        }
+        if (migrated.metadata.databaseSchemaVersion !== 14 || DATABASE_SCHEMA_VERSION !== 14) {
+          throw new Error('Backup migration changed the Dexie database schema version');
+        }
+        if ((migrated.metadata as any).currencyTotals !== undefined) {
+          throw new Error('V7 output must not retain the legacy currencyTotals alias');
+        }
+        if (migrated.metadata.totalsByCurrency?.YER?.totalDebitMinor !== 100 ||
+            migrated.metadata.totalsByCurrency?.YER?.totalCreditMinor !== 100 ||
+            migrated.metadata.totalsByCurrency?.SAR?.totalDebitMinor !== 125) {
+          throw new Error('V7 currency totals do not include the reversed source and posted reversal correctly');
+        }
+        if (migrated.accounts[0].currentBalanceMinor !== 0 || migrated.accounts[1].currentBalanceMinor !== 125) {
+          throw new Error('Account balances changed during V6 -> V7 migration');
+        }
+        if (!(await verifyBackupIntegrityHash(migrated, 7))) {
+          throw new Error('Migrated V7 integrity hash is invalid');
+        }
+
+
+        // Legacy PR #17 V6 shape: currencyTotals exists, totalsByCurrency does not.
+        // The V6 hash does not authenticate this alias; migration must derive canonical totals from ledger rows.
+        const aliasOnlyV6: any = structuredClone(v6);
+        delete aliasOnlyV6.metadata.totalsByCurrency;
+        delete aliasOnlyV6.metadata.totalDebitMinor;
+        delete aliasOnlyV6.metadata.totalCreditMinor;
+        aliasOnlyV6.metadata.currencyTotals = {
+          YER: { totalDebitMinor: 999, totalCreditMinor: 0, totalDebit: 999, totalCredit: 0 },
+          SAR: { totalDebitMinor: 999, totalCreditMinor: 0, totalDebit: 9.99, totalCredit: 0 },
+        };
+        aliasOnlyV6.metadata.integrityHash = await calculateBackupPayloadHash(aliasOnlyV6);
+        if (!(await verifyBackupIntegrityHash(aliasOnlyV6, 6))) {
+          throw new Error('Legacy V6 currencyTotals-only hash did not verify');
+        }
+        const aliasMigrated = await migrateBackupPayload(aliasOnlyV6);
+        if ((aliasMigrated.metadata as any).currencyTotals !== undefined ||
+            aliasMigrated.metadata.totalsByCurrency?.YER?.totalDebitMinor !== 100 ||
+            aliasMigrated.metadata.totalsByCurrency?.YER?.totalCreditMinor !== 100 ||
+            aliasMigrated.metadata.totalsByCurrency?.SAR?.totalDebitMinor !== 125 ||
+            !(await verifyBackupIntegrityHash(aliasMigrated, 7))) {
+          throw new Error('Legacy currencyTotals alias was not safely normalized into ledger-derived V7 totals');
+        }
+
+        const tamperedV7: any = structuredClone(migrated);
+        tamperedV7.transactions[0].reversalTransactionId = 'tampered-reversal-link';
+        if (await verifyBackupIntegrityHash(tamperedV7, 7)) {
+          throw new Error('V7 hash must protect reversal links against tampering');
         }
       }
     );

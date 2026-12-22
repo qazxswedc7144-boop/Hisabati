@@ -915,7 +915,9 @@ private async _performFullSyncInternal(): Promise<{
             if (this.retryTimer) clearTimeout(this.retryTimer);
             this.notifyStatus('retrying');
             this.retryTimer = setTimeout(() => {
-              this.performFullSync().catch(() => {});
+              this.performFullSync().catch((error: unknown) => {
+                console.warn('[SyncEngine] Background retry failed after backoff:', error);
+              });
             }, backoffDelay);
           }
         } catch {

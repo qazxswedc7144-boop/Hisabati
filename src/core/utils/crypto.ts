@@ -135,9 +135,33 @@ function buildCanonicalContent(payload: {
       postedAt: t.postedAt,
       updatedAt: t.updatedAt,
     }));
-    // Optional V6 metadata extension: preserve old hashes when absent, but protect
-    // currency-separated totals whenever the new field is present.
-    if (payload.totalsByCurrency !== undefined) {
+    // V7 additionally protects immutable-ledger reversal links and legacy money markers.
+    if (payload.schemaVersion >= 7) {
+      base.transactions = (payload.transactions || []).map((t) => ({
+        id: t.id,
+        accountId: t.accountId,
+        amount: t.amount,
+        amountMinor: t.amountMinor,
+        type: t.type,
+        status: t.status,
+        currency: t.currency,
+        date: t.date,
+        operationId: t.operationId,
+        postedAt: t.postedAt,
+        updatedAt: t.updatedAt,
+        reversalTransactionId: t.reversalTransactionId,
+        reversalOfTransactionId: t.reversalOfTransactionId,
+        moneyRepresentation: t.moneyRepresentation,
+      }));
+    }
+    // Optional V6 metadata extension: preserve legacy V6 hashes exactly when absent.
+    // V7 sorts the canonical currency keys to make its hash independent of insertion order.
+    if (payload.schemaVersion >= 7 && payload.totalsByCurrency !== undefined) {
+      base.totalsByCurrency = Object.keys(payload.totalsByCurrency).sort().reduce((totals, code) => {
+        totals[code] = payload.totalsByCurrency![code];
+        return totals;
+      }, {} as NonNullable<typeof payload.totalsByCurrency>);
+    } else if (payload.totalsByCurrency !== undefined) {
       base.totalsByCurrency = payload.totalsByCurrency;
     }
   }
@@ -306,6 +330,9 @@ export async function verifyBackupIntegrityHash(payload: any, version?: number):
   // 2. Try current verification
   const isCurrentValid = await verifyCurrentBackupHash(payload);
   if (isCurrentValid) return true;
+
+  // V7 must validate against its own canonical hash; never accept a legacy V6 hash fallback.
+  if (ver >= 7) return false;
 
   // 3. If payload was migrated and carries originalSchemaVersion
   if (payload.metadata.originalSchemaVersion !== undefined) {

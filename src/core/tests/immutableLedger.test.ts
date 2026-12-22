@@ -388,7 +388,100 @@ export const ImmutableLedgerTestSuite = {
       try {
         await transactionEngine.reverseTransaction(reverseSource.id, 'محاولة مشاهد', { id: 'rev003_viewer', name: 'Viewer', role: 'viewer' });
       } catch { viewerDenied = true; }
-      addResult(20, 'REV-003: رفض العكس دون صلاحيات الإنشاء والتحديث', viewerDenied);
+
+      addResult(20, 'REV-004: رفض العكس دون صلاحية transactions:reverse', viewerDenied);
+
+      // Dedicated reversal permission: only owner and admin may reverse a posted entry.
+      const reversalRoleCases = [
+        { role: 'owner' as const, allowed: true },
+        { role: 'admin' as const, allowed: true },
+        { role: 'accountant' as const, allowed: false },
+        { role: 'employee' as const, allowed: false },
+        { role: 'viewer' as const, allowed: false },
+      ];
+      let reversalRoleMatrixValid = true;
+      for (const roleCase of reversalRoleCases) {
+        const roleSource = await transactionEngine.createTransaction({
+          accountId: testAccountId,
+          type: 'debit',
+          amount: 5,
+          status: 'posted',
+          date: '2026-01-02',
+          operationId: `rev003_role_${roleCase.role}_${Date.now()}`,
+        }, reverseActor);
+        const roleActor = {
+          id: `rev003_${roleCase.role}`,
+          name: roleCase.role,
+          role: roleCase.role,
+        };
+        let roleReversal: Transaction | undefined;
+        let roleDenied = false;
+        try {
+          roleReversal = await transactionEngine.reverseTransaction(
+            roleSource.id,
+            `اختبار صلاحية العكس لدور ${roleCase.role}`,
+            roleActor
+          );
+        } catch {
+          roleDenied = true;
+        }
+        const roleSourceAfter = await db.transactions.get(roleSource.id);
+        if (roleCase.allowed) {
+          if (!roleReversal || roleSourceAfter?.status !== 'reversed' ||
+              roleSourceAfter.reversalTransactionId !== roleReversal.id) {
+            reversalRoleMatrixValid = false;
+          }
+        } else if (!roleDenied || roleSourceAfter?.status !== 'posted' ||
+                   roleSourceAfter.reversalTransactionId) {
+          reversalRoleMatrixValid = false;
+        }
+
+        const cleanupIds = [roleSource.id, ...(roleReversal ? [roleReversal.id] : [])];
+        await db.pendingSideEffects.where('sourceId').anyOf(cleanupIds).delete();
+        await db.syncQueue.where('entityId').anyOf(cleanupIds).delete();
+        await db.transactions.bulkDelete(cleanupIds);
+        await transactionEngine.recalculateAccountBalance(testAccountId, 'YER');
+      }
+      addResult(32, 'REV-004: السماح بالعكس للمالك والمدير فقط ورفض المحاسب والموظف والمشاهد', reversalRoleMatrixValid);
+
+      // DELETE: a failed queue enqueue must retain an atomic durable outbox intent.
+      const deleteOutboxDraft = await transactionEngine.createTransaction({
+        accountId: testAccountId,
+        type: 'debit',
+        amount: 7,
+        status: 'draft',
+        date: '2026-01-02',
+        operationId: `rev004_delete_outbox_${Date.now()}`,
+      }, reverseActor);
+      const originalDeleteEnqueue = syncEngine.enqueueMutation;
+      const { pendingSideEffectsWorker: deletePendingSideEffectsWorker } = await import('../services/pendingSideEffects.worker');
+      const previousDeleteWorkerProcessing = (deletePendingSideEffectsWorker as any).isProcessing;
+      let deleteOutboxPersisted = false;
+      let deleteSucceeded = false;
+      const deleteOperationId = `${deleteOutboxDraft.operationId || deleteOutboxDraft.id}_delete`;
+      try {
+        (deletePendingSideEffectsWorker as any).isProcessing = true;
+        (syncEngine as any).enqueueMutation = async () => {
+          throw new Error('REV004_DELETE_SYNC_QUEUE_OFFLINE');
+        };
+        deleteSucceeded = await transactionEngine.deleteTransaction(deleteOutboxDraft.id, reverseActor);
+        const deleteIntent = await db.pendingSideEffects
+          .where('sourceId').equals(deleteOutboxDraft.id)
+          .filter(item => item.payload?.operationId === deleteOperationId)
+          .first();
+        deleteOutboxPersisted = Boolean(
+          deleteIntent?.effectType === 'SYNC_ENQUEUE' &&
+          deleteIntent.payload?.action === 'DELETE' &&
+          deleteIntent.payload?.trx?.id === deleteOutboxDraft.id &&
+          !(await db.transactions.get(deleteOutboxDraft.id))
+        );
+      } finally {
+        (syncEngine as any).enqueueMutation = originalDeleteEnqueue;
+        (deletePendingSideEffectsWorker as any).isProcessing = previousDeleteWorkerProcessing;
+        await db.pendingSideEffects.where('sourceId').equals(deleteOutboxDraft.id).delete();
+        await db.syncQueue.where('entityId').equals(deleteOutboxDraft.id).delete();
+      }
+      addResult(33, 'SYNC-DELETE: حفظ نية DELETE في Outbox ذرياً عند فشل queue', deleteSucceeded && deleteOutboxPersisted);
 
       // REV-003: Audit failure must roll back source status, reversal row, and balance atomically.
       const atomicSource = await transactionEngine.createTransaction({
