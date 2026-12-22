@@ -5,7 +5,7 @@
  */
 
 import { db, getDb } from '../database/db';
-import { BackupPayload, BackupMetadata, CurrencyCode } from '@/shared/types';
+import { BackupPayload, BackupMetadata, CurrencyCode, Transaction } from '@/shared/types';
 import {
   calculateBackupPayloadHash,
   verifyBackupIntegrityHash,
@@ -85,7 +85,7 @@ export class BackupService {
       totalCreditSum: number;
     }>> = {};
     const accountCurrencyById = new Map(accounts.map(account => [account.id, account.currency]));
-    const transactionsByAccount = new Map<string, typeof transactions[number][]>();
+    const transactionsByAccount = new Map<string, Transaction[]>();
     for (const trx of transactions) {
       const rows = transactionsByAccount.get(trx.accountId) || [];
       rows.push(trx);
