@@ -29,6 +29,7 @@ import {
   migrateBackupPayload,
 } from './backup/backup-migrator';
 import { decimalToMinor, minorToDecimal, isValidMinorUnit } from '../money/converter';
+import { isSupportedCurrency } from '../money/currency';
 import { getReversalPairIntegrityIssues } from '../utils/financial';
 
 const APP_VERSION = '2.0.0';
@@ -357,6 +358,127 @@ export class BackupService {
       }
       if (!trx.date || typeof trx.date !== 'string' || isNaN(Date.parse(trx.date))) {
         return { isValid: false, error: `تاريخ المعاملة غير صالح (ID: ${trx.id}): ${trx.date}` };
+      }
+    }
+
+
+    if (schemaVer >= 7) {
+      const totalsByCurrency = metadata.totalsByCurrency as Record<string, {
+        totalDebitMinor: number;
+        totalCreditMinor: number;
+        totalDebitSum: number;
+        totalCreditSum: number;
+      }> | undefined;
+
+      if ((metadata as any).currencyTotals !== undefined) {
+        return { isValid: false, error: 'V7 لا يسمح بحقل currencyTotals البديل؛ يجب استخدام totalsByCurrency فقط' };
+      }
+      if (!totalsByCurrency || typeof totalsByCurrency !== 'object' || Array.isArray(totalsByCurrency)) {
+        return { isValid: false, error: 'النسخ الاحتياطية V7 تتطلب إجماليات منفصلة صالحة عبر totalsByCurrency' };
+      }
+
+      const settingsList = Array.isArray(settings) ? settings : [];
+      const defaultCurrency = (settingsList.find((setting: any) => setting.key === 'currency')?.value || 'YER') as CurrencyCode;
+      const accountsById = new Map(accounts.map((account: any) => [account.id, account]));
+      const transactionsByAccount = new Map<string, Transaction[]>();
+
+      for (const trx of transactions as Transaction[]) {
+        const rows = transactionsByAccount.get(trx.accountId) || [];
+        rows.push(trx);
+        transactionsByAccount.set(trx.accountId, rows);
+      }
+
+      for (const account of accounts as any[]) {
+        const accountTransactions = transactionsByAccount.get(account.id) || [];
+        const issues = getReversalPairIntegrityIssues(accountTransactions, account.currency || defaultCurrency);
+        if (issues.length) {
+          return {
+            isValid: false,
+            error: `زوج عكس غير متسق في النسخة الاحتياطية: ${issues.map(issue => issue.entityId).join(', ')}`,
+          };
+        }
+      }
+
+      const expectedTotals: Record<string, {
+        totalDebitMinor: number;
+        totalCreditMinor: number;
+        totalDebitSum: number;
+        totalCreditSum: number;
+      }> = {};
+      const ensureTotals = (currency: string) => {
+        if (!isSupportedCurrency(currency)) {
+          throw new Error(`عملة غير مدعومة في إجماليات النسخة الاحتياطية: ${currency}`);
+        }
+        if (!expectedTotals[currency]) {
+          expectedTotals[currency] = {
+            totalDebitMinor: 0,
+            totalCreditMinor: 0,
+            totalDebitSum: 0,
+            totalCreditSum: 0,
+          };
+        }
+        return expectedTotals[currency];
+      };
+
+      try {
+        for (const trx of transactions as Transaction[]) {
+          const status = trx.status || 'posted';
+          if (status !== 'posted' && !(status === 'reversed' && Boolean(trx.reversalTransactionId))) continue;
+
+          const account = accountsById.get(trx.accountId) as any;
+          if (!account) return { isValid: false, error: `الحساب غير موجود للقيد ${trx.id}` };
+          const currency = (trx.currency || account.currency || defaultCurrency) as string;
+          if (account.currency && currency !== account.currency) {
+            return { isValid: false, error: `عملة القيد ${trx.id} لا تطابق عملة الحساب` };
+          }
+          const amountMinor = trx.amountMinor;
+          if (typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
+            return { isValid: false, error: `amountMinor غير صالح للقيد ${trx.id}` };
+          }
+
+          const totals = ensureTotals(currency);
+          if (trx.type === 'debit') totals.totalDebitMinor += amountMinor;
+          else if (trx.type === 'credit') totals.totalCreditMinor += amountMinor;
+          else return { isValid: false, error: `نوع القيد غير صالح: ${trx.id}` };
+          if (!Number.isSafeInteger(totals.totalDebitMinor) || !Number.isSafeInteger(totals.totalCreditMinor)) {
+            return { isValid: false, error: `إجماليات العملة تجاوزت النطاق الآمن: ${currency}` };
+          }
+        }
+
+        if (Object.keys(expectedTotals).length === 0) ensureTotals(defaultCurrency);
+        for (const [currency, totals] of Object.entries(expectedTotals)) {
+          totals.totalDebitSum = minorToDecimal(totals.totalDebitMinor, currency);
+          totals.totalCreditSum = minorToDecimal(totals.totalCreditMinor, currency);
+        }
+      } catch (error: any) {
+        return { isValid: false, error: error?.message || 'تعذر التحقق من إجماليات العملات في V7' };
+      }
+
+      const expectedCurrencies = Object.keys(expectedTotals).sort();
+      const actualCurrencies = Object.keys(totalsByCurrency).sort();
+      if (JSON.stringify(expectedCurrencies) !== JSON.stringify(actualCurrencies)) {
+        return { isValid: false, error: 'إجماليات العملات لا تطابق العملات الموجودة في القيود المرحلة' };
+      }
+
+      for (const currency of expectedCurrencies) {
+        const expected = expectedTotals[currency];
+        const actual = totalsByCurrency[currency];
+        if (!actual || typeof actual !== 'object' ||
+            actual.totalDebitMinor !== expected.totalDebitMinor ||
+            actual.totalCreditMinor !== expected.totalCreditMinor ||
+            actual.totalDebitSum !== expected.totalDebitSum ||
+            actual.totalCreditSum !== expected.totalCreditSum) {
+          return { isValid: false, error: `إجماليات العملة ${currency} لا تطابق القيود المالية` };
+        }
+      }
+
+      const defaultTotals = expectedTotals[defaultCurrency];
+      if (!defaultTotals ||
+          metadata.totalDebitMinor !== defaultTotals.totalDebitMinor ||
+          metadata.totalCreditMinor !== defaultTotals.totalCreditMinor ||
+          metadata.totalDebitSum !== defaultTotals.totalDebitSum ||
+          metadata.totalCreditSum !== defaultTotals.totalCreditSum) {
+        return { isValid: false, error: 'الإجماليات العامة لا تطابق عملة النظام الافتراضية في V7' };
       }
     }
 
