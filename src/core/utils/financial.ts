@@ -2,6 +2,7 @@ import { Transaction, TransactionType, CurrencyCode, Account } from '@/shared/ty
 import { getAmountMinor } from '../money/compat';
 import { decimalToMinor, minorToDecimal, isValidMinorUnit } from '../money/converter';
 import { getCurrencyDecimals } from '../money/currency';
+import { assertDualMoneyRepresentation } from '../money/validator';
 
 /**
  * Converts a decimal monetary amount to an integer minor unit (e.g. cents/fils).
@@ -50,6 +51,98 @@ export function subtractMoney(a: number, b: number, currencyOrDecimals: Currency
   return fromMinorUnits(toMinorUnits(a, currencyOrDecimals) - toMinorUnits(b, currencyOrDecimals), currencyOrDecimals);
 }
 
+
+export interface ReversalPairIntegrityIssue {
+  entityId: string;
+  message: string;
+}
+
+/**
+ * Validates both directions of every reversal relationship in a complete ledger
+ * slice (normally one account). A pointer alone never makes a reversed row valid.
+ */
+export function getReversalPairIntegrityIssues(
+  transactions: Transaction[],
+  currency: CurrencyCode | string = 'YER'
+): ReversalPairIntegrityIssue[] {
+  const issues: ReversalPairIntegrityIssue[] = [];
+  const byId = new Map(transactions.map((trx) => [trx.id, trx]));
+  const reversalsBySource = new Map<string, Transaction[]>();
+
+  for (const trx of transactions) {
+    if (!trx.reversalOfTransactionId) continue;
+    const linked = reversalsBySource.get(trx.reversalOfTransactionId) || [];
+    linked.push(trx);
+    reversalsBySource.set(trx.reversalOfTransactionId, linked);
+  }
+
+  const addIssue = (entityId: string, message: string) => issues.push({ entityId, message });
+
+  for (const source of transactions) {
+    const linkedRows = reversalsBySource.get(source.id) || [];
+    if (source.reversalTransactionId || source.status === 'reversed' || linkedRows.length > 0) {
+      if (source.status !== 'reversed' || !source.reversalTransactionId) {
+        addIssue(source.id, 'The original transaction must be reversed and point to one reversal entry.');
+      }
+      if (linkedRows.length !== 1) {
+        addIssue(source.id, 'The original transaction must have exactly one reverse-linking entry.');
+      }
+
+      const reversal = source.reversalTransactionId ? byId.get(source.reversalTransactionId) : undefined;
+      if (!reversal) {
+        addIssue(source.id, 'The linked reversal transaction does not exist in the ledger.');
+        continue;
+      }
+      if (linkedRows.length !== 1 || linkedRows[0].id !== reversal.id) {
+        addIssue(source.id, 'The source pointer and reversal back-link do not identify the same unique entry.');
+      }
+      if (reversal.reversalOfTransactionId !== source.id) addIssue(source.id, 'The reversal entry does not link back to the original transaction.');
+      if ((reversal.status || 'posted') !== 'posted') addIssue(reversal.id, 'The reversal entry must be posted.');
+      if (reversal.accountId !== source.accountId) addIssue(source.id, 'The original and reversal entries must belong to the same account.');
+
+      const expectedType = source.type === 'debit' ? 'credit' : source.type === 'credit' ? 'debit' : undefined;
+      if (!expectedType || reversal.type !== expectedType) addIssue(source.id, 'The reversal entry must use the opposite transaction type.');
+
+      const sourceCurrency = source.currency || currency;
+      const reversalCurrency = reversal.currency || currency;
+      if (sourceCurrency !== reversalCurrency) addIssue(source.id, 'The original and reversal entries must use the same resolved currency.');
+
+      const sourceAmountMinor = source.amountMinor ?? decimalToMinor(source.amount, sourceCurrency as string);
+      const reversalAmountMinor = reversal.amountMinor ?? decimalToMinor(reversal.amount, reversalCurrency as string);
+      if (!isValidMinorUnit(sourceAmountMinor) || sourceAmountMinor <= 0 ||
+          !isValidMinorUnit(reversalAmountMinor) || reversalAmountMinor !== sourceAmountMinor) {
+        addIssue(source.id, 'The original and reversal entries must have identical valid minor-unit amounts.');
+      }
+      try {
+        assertDualMoneyRepresentation(source.amount, sourceAmountMinor, sourceCurrency, source.moneyRepresentation);
+        assertDualMoneyRepresentation(reversal.amount, reversalAmountMinor, reversalCurrency, reversal.moneyRepresentation);
+      } catch {
+        addIssue(source.id, 'The original or reversal decimal/minor-unit representation is invalid.');
+      }
+      if (reversal.amount !== source.amount || reversal.moneyRepresentation !== source.moneyRepresentation) {
+        addIssue(source.id, 'The reversal decimal amount and money representation must exactly match the original.');
+      }
+    }
+  }
+
+  for (const reversal of transactions) {
+    if (!reversal.reversalOfTransactionId) continue;
+    const source = byId.get(reversal.reversalOfTransactionId);
+    if (!source) addIssue(reversal.id, 'The reversal entry points to a missing original transaction.');
+    else if (source.reversalTransactionId !== reversal.id || source.status !== 'reversed') {
+      addIssue(reversal.id, 'The original transaction does not point back to this posted reversal entry.');
+    }
+  }
+  return issues;
+}
+
+function assertReversalPairIntegrity(transactions: Transaction[], currency: CurrencyCode | string): void {
+  const issues = getReversalPairIntegrityIssues(transactions, currency);
+  if (issues.length > 0) {
+    throw new Error(`[Financial Integrity] Invalid reversal pair: ${issues.map(issue => `${issue.entityId}: ${issue.message}`).join('; ')}`);
+  }
+}
+
 export interface CalculatedAccountMetrics {
   totalDebit: number;       // إجمالي لك (أعطيته)
   totalCredit: number;      // إجمالي عليك (أخذت منه)
@@ -76,14 +169,12 @@ export function computeAccountMetricsFromTransactions(
   let lastDate: string | undefined = undefined;
 
   const activeCurrency = (currency as CurrencyCode) || 'YER';
+  assertReversalPairIntegrity(transactions, activeCurrency);
 
   for (const trx of transactions) {
-    // Posted transactions and their linked reversed source rows are both ledger entries.
-    // Drafts and unlinked/invalid reversed rows must not affect financial totals.
+    // Pair integrity was validated against the complete ledger slice above.
     const status = trx.status || 'posted';
-    const isPostedOrLinkedReversalSource =
-      status === 'posted' || (status === 'reversed' && Boolean(trx.reversalTransactionId));
-    if (!isPostedOrLinkedReversalSource) continue;
+    if (status !== 'posted' && !(status === 'reversed' && Boolean(trx.reversalTransactionId))) continue;
 
     const transactionCurrency = trx.currency || activeCurrency;
     if (transactionCurrency !== activeCurrency) {
@@ -149,6 +240,7 @@ export function computeStatementRunningBalances(
   if (transactions.length === 0) return [];
 
   const activeCurrency = (currency as CurrencyCode) || 'YER';
+  assertReversalPairIntegrity(transactions, activeCurrency);
 
   // Sort chronological (oldest first)
   const chronological = [...transactions].sort((a, b) => {
@@ -161,11 +253,9 @@ export function computeStatementRunningBalances(
   const itemMap = new Map<string, { decimal: number; minor: number }>();
 
   for (const trx of chronological) {
-    // Include the original reversed row only when it links to its posted reversal entry.
+    // Pair integrity was validated against the complete ledger slice above.
     const status = trx.status || 'posted';
-    const isPostedOrLinkedReversalSource =
-      status === 'posted' || (status === 'reversed' && Boolean(trx.reversalTransactionId));
-    if (!isPostedOrLinkedReversalSource) {
+    if (status !== 'posted' && !(status === 'reversed' && Boolean(trx.reversalTransactionId))) {
       // For non-posted items, the running balance remains what it was before this item
       itemMap.set(trx.id, {
         decimal: minorToDecimal(runningUnits, activeCurrency),
