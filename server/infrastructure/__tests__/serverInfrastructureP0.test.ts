@@ -3,9 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { webcrypto } from 'node:crypto';
 import { getAdminFirestore, resolveFirebaseDatabaseId } from '../adminServer';
-import { LeaseCryptoShared } from '../../../src/shared/utils/LeaseCryptoShared';
 
 async function testPersistentLeaseKeyAcrossIndependentInstances() {
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalKey = process.env.HISABATI_LEASE_PRIVATE_KEY_JWK;
+
+  try {
   const privateKeyPair = await webcrypto.subtle.generateKey(
     { name: 'ECDSA', namedCurve: 'P-256' },
     true,
@@ -49,6 +52,12 @@ async function testPersistentLeaseKeyAcrossIndependentInstances() {
     new TextEncoder().encode(canonicalPayload)
   );
   assert.equal(valid, true, 'second issuer instance must verify the first instance lease');
+  } finally {
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
+    if (originalKey === undefined) delete process.env.HISABATI_LEASE_PRIVATE_KEY_JWK;
+    else process.env.HISABATI_LEASE_PRIVATE_KEY_JWK = originalKey;
+  }
 }
 
 async function testProductionFailsClosedWithoutOrWithMalformedKey() {
@@ -119,16 +128,58 @@ async function testNamedFirebaseDatabaseAndCjsSafeLoader() {
   }
 }
 
-async function main() {
-  await testPersistentLeaseKeyAcrossIndependentInstances();
-  console.log('PASS CRIT-02: independent issuer instances share persistent signing key and verify leases');
-  await testProductionFailsClosedWithoutOrWithMalformedKey();
-  console.log('PASS CRIT-02: production rejects missing and malformed JWK');
-  await testNamedFirebaseDatabaseAndCjsSafeLoader();
-  console.log('PASS CRIT-01: named Firestore database selected; no import.meta in server loader');
+
+export interface ServerInfrastructureP0TestResult {
+  id: string;
+  title: string;
+  passed: boolean;
+  error?: string;
 }
 
-main().catch((error) => {
-  console.error('Server infrastructure P0 tests failed:', error);
-  process.exitCode = 1;
-});
+export async function runServerInfrastructureP0Tests(): Promise<{
+  passed: number;
+  failed: number;
+  total: number;
+  results: ServerInfrastructureP0TestResult[];
+}> {
+  const tests: Array<{ id: string; title: string; run: () => Promise<void> }> = [
+    {
+      id: 'SERVER-P0-01',
+      title: 'Independent lease issuer instances share persistent signing key',
+      run: testPersistentLeaseKeyAcrossIndependentInstances,
+    },
+    {
+      id: 'SERVER-P0-02',
+      title: 'Production rejects missing and malformed lease JWK',
+      run: testProductionFailsClosedWithoutOrWithMalformedKey,
+    },
+    {
+      id: 'SERVER-P0-03',
+      title: 'Named Firestore database selection and CJS-safe loader',
+      run: testNamedFirebaseDatabaseAndCjsSafeLoader,
+    },
+  ];
+
+  const results: ServerInfrastructureP0TestResult[] = [];
+  for (const test of tests) {
+    try {
+      await test.run();
+      results.push({ id: test.id, title: test.title, passed: true });
+    } catch (error) {
+      results.push({
+        id: test.id,
+        title: test.title,
+        passed: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  const passed = results.filter((result) => result.passed).length;
+  return {
+    passed,
+    failed: results.length - passed,
+    total: results.length,
+    results,
+  };
+}
