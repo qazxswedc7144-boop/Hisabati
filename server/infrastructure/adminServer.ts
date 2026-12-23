@@ -11,10 +11,11 @@ let isInitialized = false;
 let mockAdminAuth: any = null;
 let mockAdminFirestore: any = null;
 
-const runtimeRequire =
-  typeof require !== 'undefined'
+function getRuntimeRequire() {
+  return typeof require !== 'undefined'
     ? require
     : createRequire(resolve(process.cwd(), 'package.json'));
+}
 
 export function isProductionEnvironment(): boolean {
   return typeof process !== 'undefined' && process.env.NODE_ENV === 'production';
@@ -58,6 +59,7 @@ function getNodeAdmin() {
 
   if (!adminInstance) {
     try {
+      const runtimeRequire = getRuntimeRequire();
       adminInstance = runtimeRequire('firebase-admin');
       firestoreModule = runtimeRequire('firebase-admin/firestore');
     } catch (error) {
@@ -152,9 +154,13 @@ export function getAdminFirestore() {
     }
     try {
       const databaseId = resolveFirebaseDatabaseId();
-      return databaseId && databaseId !== '(default)'
-        ? firestoreModule.getFirestore(admin.app(), databaseId)
-        : admin.firestore();
+      if (databaseId && databaseId !== '(default)') {
+        if (typeof firestoreModule?.getFirestore !== 'function') {
+          throw new Error('Firebase Admin Firestore getFirestore() is unavailable for the configured named database.');
+        }
+        return firestoreModule.getFirestore(admin.app(), databaseId);
+      }
+      return admin.firestore();
     } catch (error: any) {
       throw new Error(
         'Firebase Admin Firestore initialization failed in production: ' +
@@ -169,7 +175,11 @@ export function getAdminFirestore() {
     throw new Error('Firebase Admin Firestore not available.');
   }
   const databaseId = resolveFirebaseDatabaseId();
-  return databaseId && databaseId !== '(default)'
-    ? firestoreModule.getFirestore(admin.app(), databaseId)
-    : admin.firestore();
+  if (databaseId && databaseId !== '(default)') {
+    if (typeof firestoreModule?.getFirestore !== 'function') {
+      throw new Error('Firebase Admin Firestore getFirestore() is unavailable for the configured named database.');
+    }
+    return firestoreModule.getFirestore(admin.app(), databaseId);
+  }
+  return admin.firestore();
 }
