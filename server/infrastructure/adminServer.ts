@@ -62,13 +62,14 @@ function getNodeAdmin() {
       const runtimeRequire = getRuntimeRequire();
       adminInstance = runtimeRequire('firebase-admin');
       firestoreModule = runtimeRequire('firebase-admin/firestore');
-    } catch (error) {
+    } catch (error: any) {
       adminInstance = null;
       firestoreModule = null;
+      const reason = error?.code ? `${error.code}: ${error.message}` : (error?.message || 'unknown error');
       if (isProductionEnvironment()) {
-        throw new Error('Firebase Admin SDK and Firestore modules are required in production but could not be loaded.');
+        throw new Error(`Firebase Admin SDK and Firestore modules are required in production but could not be loaded: ${reason}`);
       }
-      console.warn('[adminServer] Firebase Admin SDK could not be loaded outside production.');
+      console.warn(`[adminServer] Firebase Admin SDK could not be loaded outside production: ${reason}`);
     }
   }
 
