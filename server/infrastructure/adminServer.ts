@@ -5,8 +5,9 @@ import firebaseConfigJson from '../../firebase-applet-config.json';
 declare const require: ((id: string) => any) | undefined;
 
 let adminInstance: any = null;
+let appModule: any = null;
+let authModule: any = null;
 let firestoreModule: any = null;
-let isInitialized = false;
 
 let mockAdminAuth: any = null;
 let mockAdminFirestore: any = null;
@@ -60,17 +61,21 @@ function getNodeAdmin() {
   if (!adminInstance) {
     try {
       const runtimeRequire = getRuntimeRequire();
-      adminInstance = runtimeRequire('firebase-admin');
+      appModule = runtimeRequire('firebase-admin/app');
+      authModule = runtimeRequire('firebase-admin/auth');
       firestoreModule = runtimeRequire('firebase-admin/firestore');
+      adminInstance = { appModule, authModule, firestoreModule };
     } catch (error: any) {
       adminInstance = null;
+      appModule = null;
+      authModule = null;
       firestoreModule = null;
       // Log only the module-load error code/message; never expose environment values or credentials.
       const reason = error?.code ? `${error.code}: ${error.message}` : (error?.message || 'unknown error');
       if (isProductionEnvironment()) {
-        throw new Error(`Firebase Admin SDK and Firestore modules are required in production but could not be loaded: ${reason}`);
+        throw new Error(`Firebase Admin modular modules are required in production but could not be loaded: ${reason}`);
       }
-      console.warn(`[adminServer] Firebase Admin SDK could not be loaded outside production: ${reason}`);
+      console.warn(`[adminServer] Firebase Admin modular modules could not be loaded outside production: ${reason}`);
     }
   }
 
@@ -84,41 +89,47 @@ export function initFirebaseAdmin() {
 
   if (!admin) {
     if (isProd) {
-      throw new Error('Firebase Admin SDK package is required in production but could not be loaded.');
+      throw new Error('Firebase Admin modular modules are required in production but could not be loaded.');
     }
-    return null;
+    if (process.env.HISABATI_ALLOW_UNINITIALIZED_ADMIN === 'true') {
+      return null;
+    }
+    throw new Error('Firebase Admin modular modules are not available.');
   }
 
-  if (!isInitialized && (!admin.apps || admin.apps.length === 0)) {
-    try {
-      const serviceAccountEnv = process.env.FIREBASE_SERVICE_ACCOUNT;
+  try {
+    const apps = appModule.getApps();
+    if (apps.length === 0) {
+      const serviceAccountEnv =
+        process.env.FIREBASE_SERVICE_ACCOUNT_KEY || process.env.FIREBASE_SERVICE_ACCOUNT;
+
       if (serviceAccountEnv) {
         const serviceAccount = JSON.parse(serviceAccountEnv);
-        admin.initializeApp({
-          credential: admin.credential.cert(serviceAccount),
+        appModule.initializeApp({
+          credential: appModule.cert(serviceAccount),
           projectId: process.env.FIREBASE_PROJECT_ID || serviceAccount.project_id,
         });
       } else if (process.env.FIREBASE_PROJECT_ID) {
-        admin.initializeApp({ projectId: process.env.FIREBASE_PROJECT_ID });
+        appModule.initializeApp({ projectId: process.env.FIREBASE_PROJECT_ID });
       } else {
-        admin.initializeApp();
-      }
-      isInitialized = true;
-    } catch (error: any) {
-      if (isProd) {
-        throw new Error(
-          'Firebase Admin SDK initialization failed in production: ' +
-          (error?.message || 'unknown initialization error')
-        );
-      }
-      console.warn('[FirebaseAdmin] Initialization failed outside production.');
-      if (process.env.HISABATI_ALLOW_UNINITIALIZED_ADMIN !== 'true') {
-        throw new Error('Firebase Admin SDK initialization failed.');
+        appModule.initializeApp();
       }
     }
-  }
 
-  return admin;
+    return { app: appModule.getApp(), apps: appModule.getApps() };
+  } catch (error: any) {
+    if (isProd) {
+      throw new Error(
+        'Firebase Admin SDK initialization failed in production: ' +
+        (error?.message || 'unknown initialization error')
+      );
+    }
+    console.warn('[FirebaseAdmin] Initialization failed outside production.');
+    if (process.env.HISABATI_ALLOW_UNINITIALIZED_ADMIN === 'true') {
+      return null;
+    }
+    throw new Error('Firebase Admin SDK initialization failed.');
+  }
 }
 
 export function getAdminAuth() {
@@ -131,7 +142,7 @@ export function getAdminAuth() {
       throw new Error('Firebase Admin Auth not available in production.');
     }
     try {
-      return admin.auth();
+      return authModule.getAuth(admin.app);
     } catch (error: any) {
       throw new Error('Firebase Admin Auth initialization failed in production: ' + (error?.message || 'unknown error'));
     }
@@ -142,7 +153,7 @@ export function getAdminAuth() {
   if (!admin) {
     throw new Error('Firebase Admin Auth not available.');
   }
-  return admin.auth();
+  return authModule.getAuth(admin.app);
 }
 
 export function getAdminFirestore() {
@@ -156,13 +167,12 @@ export function getAdminFirestore() {
     }
     try {
       const databaseId = resolveFirebaseDatabaseId();
-      if (databaseId && databaseId !== '(default)') {
-        if (typeof firestoreModule?.getFirestore !== 'function') {
-          throw new Error('Firebase Admin Firestore getFirestore() is unavailable for the configured named database.');
-        }
-        return firestoreModule.getFirestore(admin.app(), databaseId);
+      if (typeof firestoreModule?.getFirestore !== 'function') {
+        throw new Error('Firebase Admin Firestore getFirestore() is unavailable.');
       }
-      return admin.firestore();
+      return databaseId && databaseId !== '(default)'
+        ? firestoreModule.getFirestore(admin.app, databaseId)
+        : firestoreModule.getFirestore(admin.app);
     } catch (error: any) {
       throw new Error(
         'Firebase Admin Firestore initialization failed in production: ' +
@@ -177,11 +187,10 @@ export function getAdminFirestore() {
     throw new Error('Firebase Admin Firestore not available.');
   }
   const databaseId = resolveFirebaseDatabaseId();
-  if (databaseId && databaseId !== '(default)') {
-    if (typeof firestoreModule?.getFirestore !== 'function') {
-      throw new Error('Firebase Admin Firestore getFirestore() is unavailable for the configured named database.');
-    }
-    return firestoreModule.getFirestore(admin.app(), databaseId);
+  if (typeof firestoreModule?.getFirestore !== 'function') {
+    throw new Error('Firebase Admin Firestore getFirestore() is unavailable.');
   }
-  return admin.firestore();
+  return databaseId && databaseId !== '(default)'
+    ? firestoreModule.getFirestore(admin.app, databaseId)
+    : firestoreModule.getFirestore(admin.app);
 }
