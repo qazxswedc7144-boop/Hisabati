@@ -112,7 +112,7 @@ async function testNamedFirebaseDatabaseAndCjsSafeLoader() {
 
     assert.equal(resolveFirebaseDatabaseId(), 'named-database-test');
     const firestore = getAdminFirestore() as any;
-    assert.equal(firestore._databaseId.database, 'named-database-test');
+    assert.equal(firestore.databaseId, 'named-database-test');
 
     const adminSource = await readFile(
       resolve(process.cwd(), 'server/infrastructure/adminServer.ts'),
