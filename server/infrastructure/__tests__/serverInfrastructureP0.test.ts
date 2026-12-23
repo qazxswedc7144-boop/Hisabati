@@ -119,7 +119,7 @@ async function testNamedFirebaseDatabaseAndCjsSafeLoader() {
       'utf8'
     );
     assert.equal(adminSource.includes('import.meta'), false, 'CJS server source must not depend on import.meta');
-    assert.match(adminSource, /createRequire\\(resolve\\(process\\.cwd\\(\\), 'package\\.json'\\)\\)/);
+    assert.match(adminSource, /createRequire\(resolve\(process\.cwd\(\), 'package\.json'\)\)/);
   } finally {
     clearAdminMocks();
     if (originalWindow === undefined) delete (globalThis as any).window;
