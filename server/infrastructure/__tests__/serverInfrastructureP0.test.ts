@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { webcrypto } from 'node:crypto';
-import { getAdminFirestore, resolveFirebaseDatabaseId } from '../adminServer';
+import { clearAdminMocks, getAdminFirestore, resolveFirebaseDatabaseId } from '../adminServer';
 
 async function testPersistentLeaseKeyAcrossIndependentInstances() {
   const originalNodeEnv = process.env.NODE_ENV;
@@ -99,8 +99,12 @@ async function testNamedFirebaseDatabaseAndCjsSafeLoader() {
   const originalProjectId = process.env.FIREBASE_PROJECT_ID;
   const originalDatabaseId = process.env.FIREBASE_DATABASE_ID;
   const originalViteDatabaseId = process.env.VITE_FIREBASE_DATABASE_ID;
+  const originalWindow = (globalThis as any).window;
 
   try {
+    delete (globalThis as any).window;
+    clearAdminMocks();
+
     process.env.NODE_ENV = 'test';
     process.env.FIREBASE_PROJECT_ID = 'hisabati-admin-loader-test';
     process.env.FIREBASE_DATABASE_ID = 'named-database-test';
@@ -115,8 +119,11 @@ async function testNamedFirebaseDatabaseAndCjsSafeLoader() {
       'utf8'
     );
     assert.equal(adminSource.includes('import.meta'), false, 'CJS server source must not depend on import.meta');
-    assert.match(adminSource, /createRequire\(resolve\(process\.cwd\(\), 'package\.json'\)\)/);
+    assert.match(adminSource, /createRequire\\(resolve\\(process\\.cwd\\(\\), 'package\\.json'\\)\\)/);
   } finally {
+    clearAdminMocks();
+    if (originalWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = originalWindow;
     if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = originalNodeEnv;
     if (originalProjectId === undefined) delete process.env.FIREBASE_PROJECT_ID;
