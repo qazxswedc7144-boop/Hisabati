@@ -1,14 +1,37 @@
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import firebaseConfigJson from '../../firebase-applet-config.json';
+
+declare const require: ((id: string) => any) | undefined;
+
 let adminInstance: any = null;
-let isInitialized = false;
+let appModule: any = null;
+let authModule: any = null;
+let firestoreModule: any = null;
 
 let mockAdminAuth: any = null;
 let mockAdminFirestore: any = null;
 
+function getRuntimeRequire() {
+  return typeof require !== 'undefined'
+    ? require
+    : createRequire(resolve(process.cwd(), 'package.json'));
+}
+
 export function isProductionEnvironment(): boolean {
-  if (typeof process !== 'undefined' && process.env.NODE_ENV === 'production') {
-    return true;
-  }
-  return false;
+  return typeof process !== 'undefined' && process.env.NODE_ENV === 'production';
+}
+
+export function resolveFirebaseDatabaseId(): string | undefined {
+  const candidates = [
+    process.env.FIREBASE_DATABASE_ID,
+    process.env.VITE_FIREBASE_DATABASE_ID,
+    firebaseConfigJson.firestoreDatabaseId,
+  ];
+
+  return candidates.find(
+    (value): value is string => typeof value === 'string' && value.trim().length > 0
+  )?.trim();
 }
 
 export function setAdminAuthMock(auth: any) {
@@ -34,15 +57,28 @@ function getNodeAdmin() {
   if (typeof window !== 'undefined') {
     throw new Error('Firebase Admin SDK is restricted to server-side execution.');
   }
+
   if (!adminInstance) {
     try {
-      if (typeof require !== 'undefined') {
-        adminInstance = require('firebase-admin');
+      const runtimeRequire = getRuntimeRequire();
+      appModule = runtimeRequire('firebase-admin/app');
+      authModule = runtimeRequire('firebase-admin/auth');
+      firestoreModule = runtimeRequire('firebase-admin/firestore');
+      adminInstance = { appModule, authModule, firestoreModule };
+    } catch (error: any) {
+      adminInstance = null;
+      appModule = null;
+      authModule = null;
+      firestoreModule = null;
+      // Log only the module-load error code/message; never expose environment values or credentials.
+      const reason = error?.code ? `${error.code}: ${error.message}` : (error?.message || 'unknown error');
+      if (isProductionEnvironment()) {
+        throw new Error(`Firebase Admin modular modules are required in production but could not be loaded: ${reason}`);
       }
-    } catch (e) {
-      console.warn('[adminServer] Failed to load firebase-admin:', e);
+      console.warn(`[adminServer] Firebase Admin modular modules could not be loaded outside production: ${reason}`);
     }
   }
+
   return adminInstance;
 }
 
@@ -50,42 +86,50 @@ export function initFirebaseAdmin() {
   if (typeof window !== 'undefined') return null;
   const isProd = isProductionEnvironment();
   const admin = getNodeAdmin();
+
   if (!admin) {
     if (isProd) {
-      throw new Error('Security Violation: Firebase Admin SDK package is required in production but could not be loaded.');
+      throw new Error('Firebase Admin modular modules are required in production but could not be loaded.');
     }
-    return null;
+    if (process.env.HISABATI_ALLOW_UNINITIALIZED_ADMIN === 'true') {
+      return null;
+    }
+    throw new Error('Firebase Admin modular modules are not available.');
   }
 
-  if (!isInitialized && (!admin.apps || admin.apps.length === 0)) {
-    try {
-      const serviceAccountEnv = process.env.FIREBASE_SERVICE_ACCOUNT;
+  try {
+    const apps = appModule.getApps();
+    if (apps.length === 0) {
+      const serviceAccountEnv =
+        process.env.FIREBASE_SERVICE_ACCOUNT_KEY || process.env.FIREBASE_SERVICE_ACCOUNT;
+
       if (serviceAccountEnv) {
         const serviceAccount = JSON.parse(serviceAccountEnv);
-        admin.initializeApp({
-          credential: admin.credential.cert(serviceAccount),
+        appModule.initializeApp({
+          credential: appModule.cert(serviceAccount),
           projectId: process.env.FIREBASE_PROJECT_ID || serviceAccount.project_id,
         });
       } else if (process.env.FIREBASE_PROJECT_ID) {
-        admin.initializeApp({
-          projectId: process.env.FIREBASE_PROJECT_ID,
-        });
+        appModule.initializeApp({ projectId: process.env.FIREBASE_PROJECT_ID });
       } else {
-        admin.initializeApp();
-      }
-      isInitialized = true;
-    } catch (err: any) {
-      console.warn('[FirebaseAdmin] Initialization warning or credentials missing:', err);
-      if (isProd) {
-        // Fail-Closed: HISABATI_ALLOW_UNINITIALIZED_ADMIN MUST NOT allow bypassing in production!
-        throw new Error('Firebase Admin SDK initialization failed in production: ' + (err?.message || err));
-      }
-      if (process.env.HISABATI_ALLOW_UNINITIALIZED_ADMIN !== 'true') {
-        throw new Error('Firebase Admin SDK initialization failed: ' + (err?.message || err));
+        appModule.initializeApp();
       }
     }
+
+    return { app: appModule.getApp(), apps: appModule.getApps() };
+  } catch (error: any) {
+    if (isProd) {
+      throw new Error(
+        'Firebase Admin SDK initialization failed in production: ' +
+        (error?.message || 'unknown initialization error')
+      );
+    }
+    console.warn('[FirebaseAdmin] Initialization failed outside production.');
+    if (process.env.HISABATI_ALLOW_UNINITIALIZED_ADMIN === 'true') {
+      return null;
+    }
+    throw new Error('Firebase Admin SDK initialization failed.');
   }
-  return admin;
 }
 
 export function getAdminAuth() {
@@ -97,7 +141,11 @@ export function getAdminAuth() {
     if (!admin || !admin.apps || admin.apps.length === 0) {
       throw new Error('Firebase Admin Auth not available in production.');
     }
-    return admin.auth();
+    try {
+      return authModule.getAuth(admin.app);
+    } catch (error: any) {
+      throw new Error('Firebase Admin Auth initialization failed in production: ' + (error?.message || 'unknown error'));
+    }
   }
 
   if (mockAdminAuth) return mockAdminAuth;
@@ -105,7 +153,7 @@ export function getAdminAuth() {
   if (!admin) {
     throw new Error('Firebase Admin Auth not available.');
   }
-  return admin.auth();
+  return authModule.getAuth(admin.app);
 }
 
 export function getAdminFirestore() {
@@ -117,7 +165,20 @@ export function getAdminFirestore() {
     if (!admin || !admin.apps || admin.apps.length === 0) {
       throw new Error('Firebase Admin Firestore not available in production.');
     }
-    return admin.firestore();
+    try {
+      const databaseId = resolveFirebaseDatabaseId();
+      if (typeof firestoreModule?.getFirestore !== 'function') {
+        throw new Error('Firebase Admin Firestore getFirestore() is unavailable.');
+      }
+      return databaseId && databaseId !== '(default)'
+        ? firestoreModule.getFirestore(admin.app, databaseId)
+        : firestoreModule.getFirestore(admin.app);
+    } catch (error: any) {
+      throw new Error(
+        'Firebase Admin Firestore initialization failed in production: ' +
+        (error?.message || 'unknown Firestore error')
+      );
+    }
   }
 
   if (mockAdminFirestore) return mockAdminFirestore;
@@ -125,5 +186,11 @@ export function getAdminFirestore() {
   if (!admin) {
     throw new Error('Firebase Admin Firestore not available.');
   }
-  return admin.firestore();
+  const databaseId = resolveFirebaseDatabaseId();
+  if (typeof firestoreModule?.getFirestore !== 'function') {
+    throw new Error('Firebase Admin Firestore getFirestore() is unavailable.');
+  }
+  return databaseId && databaseId !== '(default)'
+    ? firestoreModule.getFirestore(admin.app, databaseId)
+    : firestoreModule.getFirestore(admin.app);
 }
