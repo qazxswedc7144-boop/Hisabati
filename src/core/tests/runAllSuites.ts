@@ -38,6 +38,7 @@ import { tenantService } from '../services/TenantService';
 import { accountService } from '../services/account.service';
 import { FinancialAuditSnapshotP2B13TestSuite } from './financialAuditSnapshotP2B13.test';
 import { TransactionConcurrencySafetyTestSuite } from './transactionConcurrencySafety.test';
+import { runServerInfrastructureP0Tests } from '../../../server/infrastructure/__tests__/serverInfrastructureP0.test';
 
 async function main() {
   console.log('====================================================');
@@ -748,6 +749,27 @@ async function main() {
     }
   } catch (err: any) {
     console.error('ROUND 2-E.1 Transaction Concurrency Safety suite crashed:', err);
+    totalFailed += 1;
+    totalCount += 1;
+  }
+
+  // --- Server Infrastructure P0: Firebase Admin & Persistent Lease Key ---
+  console.log('\n--- [Server Infrastructure P0] Firebase Admin & Persistent Lease Key Tests ---');
+  try {
+    const serverP0 = await runServerInfrastructureP0Tests();
+    console.log(`Server Infrastructure P0 Result: Passed ${serverP0.passed}/${serverP0.total}`);
+    totalPassed += serverP0.passed;
+    totalFailed += serverP0.failed;
+    totalCount += serverP0.total;
+    for (const result of serverP0.results) {
+      if (result.passed) {
+        console.log(`  ✓ [${result.id}] ${result.title}`);
+      } else {
+        console.error(`  ❌ [${result.id}] ${result.title}: ${result.error}`);
+      }
+    }
+  } catch (err: any) {
+    console.error('Server Infrastructure P0 suite crashed:', err);
     totalFailed += 1;
     totalCount += 1;
   }
