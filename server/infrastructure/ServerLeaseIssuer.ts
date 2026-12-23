@@ -1,49 +1,113 @@
 import { OrganizationRole, CapabilityLease } from '../../src/shared/types/tenant.types';
 import { LeaseCryptoShared } from '../../src/shared/utils/LeaseCryptoShared';
 
-/**
- * ServerLeaseIssuer: Server-side authoritative asymmetric signing for Capability Leases.
- * 
- * Security Architecture:
- * - Private Key resides EXCLUSIVELY on the server (never exposed to browser, production bundle, or VITE_* env).
- * - Signs lease payloads using ECDSA P-256 with SHA-256.
- * - Browser receives only signed leases and verifies them using the corresponding Public Key.
- */
 export class ServerLeaseIssuer {
   private static privateKey: CryptoKey | null = null;
   private static publicKey: CryptoKey | null = null;
   private static isInitialized = false;
+  private static warnedAboutEphemeralKey = false;
 
-  /**
-   * Initializes or loads the server-side signing keypair.
-   */
   public static async initialize(): Promise<void> {
     if (this.isInitialized && this.privateKey && this.publicKey) {
       return;
     }
 
+    const cryptoLib =
+      typeof globalThis.crypto !== 'undefined'
+        ? globalThis.crypto
+        : (await import('crypto')).webcrypto;
+    const configuredJwk = process.env.HISABATI_LEASE_PRIVATE_KEY_JWK;
+
+    if (!configuredJwk) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('LEASE_PRIVATE_KEY_REQUIRED: HISABATI_LEASE_PRIVATE_KEY_JWK must be configured in production.');
+      }
+
+      if (!this.warnedAboutEphemeralKey) {
+        console.warn(
+          '[ServerLeaseIssuer] HISABATI_LEASE_PRIVATE_KEY_JWK is missing; using an ephemeral development/test key. Leases will not survive process restarts.'
+        );
+        this.warnedAboutEphemeralKey = true;
+      }
+
+      try {
+        const keyPair = await cryptoLib.subtle.generateKey(
+          { name: 'ECDSA', namedCurve: 'P-256' },
+          true,
+          ['sign', 'verify']
+        );
+        this.privateKey = keyPair.privateKey;
+        this.publicKey = keyPair.publicKey;
+        const publicJwk = await cryptoLib.subtle.exportKey('jwk', keyPair.publicKey);
+        LeaseCryptoShared.setPublicKeyJwk({
+          kty: 'EC',
+          crv: 'P-256',
+          x: publicJwk.x!,
+          y: publicJwk.y!,
+          ext: true,
+          key_ops: ['verify'],
+        });
+        this.isInitialized = true;
+        return;
+      } catch {
+        throw new Error('LEASE_KEY_INITIALIZATION_FAILED: Unable to generate a temporary development keypair.');
+      }
+    }
+
+    let parsedJwk: JsonWebKey & { d?: string; x?: string; y?: string };
     try {
-      const cryptoLib = typeof globalThis.crypto !== 'undefined' ? globalThis.crypto : (await import('crypto')).webcrypto;
-      
-      const keyPair = await cryptoLib.subtle.generateKey(
-        {
-          name: 'ECDSA',
-          namedCurve: 'P-256',
-        },
-        true,
-        ['sign', 'verify']
-      );
+      parsedJwk = JSON.parse(configuredJwk);
+    } catch {
+      throw new Error('INVALID_LEASE_PRIVATE_KEY_JWK: HISABATI_LEASE_PRIVATE_KEY_JWK must contain valid JSON.');
+    }
 
-      this.privateKey = keyPair.privateKey;
-      this.publicKey = keyPair.publicKey;
-      
-      const jwk = await cryptoLib.subtle.exportKey('jwk', keyPair.publicKey);
-      LeaseCryptoShared.setPublicKeyJwk(jwk);
+    if (
+      parsedJwk.kty !== 'EC' ||
+      parsedJwk.crv !== 'P-256' ||
+      typeof parsedJwk.d !== 'string' || parsedJwk.d.trim().length === 0 ||
+      typeof parsedJwk.x !== 'string' || parsedJwk.x.trim().length === 0 ||
+      typeof parsedJwk.y !== 'string' || parsedJwk.y.trim().length === 0
+    ) {
+      throw new Error('INVALID_LEASE_PRIVATE_KEY_JWK: expected an EC P-256 private JWK with non-empty d, x, and y values.');
+    }
 
+    const publicJwk: JsonWebKey = {
+      kty: 'EC',
+      crv: 'P-256',
+      x: parsedJwk.x,
+      y: parsedJwk.y,
+      ext: true,
+      key_ops: ['verify'],
+    };
+
+    try {
+      const privateJwk: JsonWebKey = {
+        ...parsedJwk,
+        key_ops: ['sign'],
+      };
+      const [privateKey, publicKey] = await Promise.all([
+        cryptoLib.subtle.importKey(
+          'jwk',
+          privateJwk,
+          { name: 'ECDSA', namedCurve: 'P-256' },
+          false,
+          ['sign']
+        ),
+        cryptoLib.subtle.importKey(
+          'jwk',
+          publicJwk,
+          { name: 'ECDSA', namedCurve: 'P-256' },
+          true,
+          ['verify']
+        ),
+      ]);
+
+      this.privateKey = privateKey;
+      this.publicKey = publicKey;
+      LeaseCryptoShared.setPublicKeyJwk(publicJwk);
       this.isInitialized = true;
-    } catch (err) {
-      console.error('ServerLeaseIssuer: Failed to generate cryptographic keypair:', err);
-      throw new Error('KEY_GENERATION_FAILED');
+    } catch {
+      throw new Error('INVALID_LEASE_PRIVATE_KEY_JWK: key material could not be imported as an EC P-256 keypair.');
     }
   }
 
@@ -54,16 +118,10 @@ export class ServerLeaseIssuer {
     return LeaseCryptoShared.getPublicKeyJwk()!;
   }
 
-  /**
-   * Generates canonical payload string for signing/verification.
-   */
   public static buildCanonicalPayload(lease: Omit<CapabilityLease, 'integrityHash'>): string {
     return LeaseCryptoShared.buildCanonicalPayload(lease);
   }
 
-  /**
-   * Issues and cryptographically signs a Capability Lease on the server.
-   */
   public static async issueLease(params: {
     organizationId: string;
     verifiedUid: string;
@@ -77,7 +135,7 @@ export class ServerLeaseIssuer {
     }
 
     const now = Date.now();
-    const duration = params.durationMs ?? 24 * 60 * 60 * 1000; // 24 hours
+    const duration = params.durationMs ?? 24 * 60 * 60 * 1000;
     const leaseId = `lease_${params.organizationId}_${params.verifiedUid}_${now}`;
 
     const draftLease = {
@@ -95,25 +153,20 @@ export class ServerLeaseIssuer {
     };
 
     const canonical = this.buildCanonicalPayload(draftLease);
-    const encoder = new TextEncoder();
-    const dataBuffer = encoder.encode(canonical);
-
-    const cryptoLib = typeof globalThis.crypto !== 'undefined' ? globalThis.crypto : (await import('crypto')).webcrypto;
+    const dataBuffer = new TextEncoder().encode(canonical);
+    const cryptoLib =
+      typeof globalThis.crypto !== 'undefined'
+        ? globalThis.crypto
+        : (await import('crypto')).webcrypto;
     const signatureBuffer = await cryptoLib.subtle.sign(
-      {
-        name: 'ECDSA',
-        hash: { name: 'SHA-256' },
-      },
+      { name: 'ECDSA', hash: { name: 'SHA-256' } },
       this.privateKey!,
       dataBuffer
     );
 
-    // Convert signature ArrayBuffer to base64 string for integrityHash / signature transport
-    const signatureBase64 = Buffer.from(signatureBuffer).toString('base64');
-
     return {
       ...draftLease,
-      integrityHash: signatureBase64,
+      integrityHash: Buffer.from(signatureBuffer).toString('base64'),
     };
   }
 }
