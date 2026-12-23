@@ -15,8 +15,10 @@ async function testPersistentLeaseKeyAcrossIndependentInstances() {
   process.env.HISABATI_LEASE_PRIVATE_KEY_JWK = JSON.stringify(privateJwk);
   process.env.NODE_ENV = 'test';
 
-  const issuerOneModule = await import('../ServerLeaseIssuer.ts?replica=one');
-  const issuerTwoModule = await import('../ServerLeaseIssuer.ts?replica=two');
+  const issuerOneSpecifier = '../ServerLeaseIssuer.ts?replica=one';
+  const issuerTwoSpecifier = '../ServerLeaseIssuer.ts?replica=two';
+  const issuerOneModule = await import(issuerOneSpecifier);
+  const issuerTwoModule = await import(issuerTwoSpecifier);
   const IssuerOne = issuerOneModule.ServerLeaseIssuer;
   const IssuerTwo = issuerTwoModule.ServerLeaseIssuer;
 
@@ -56,7 +58,8 @@ async function testProductionFailsClosedWithoutOrWithMalformedKey() {
 
   try {
     delete process.env.HISABATI_LEASE_PRIVATE_KEY_JWK;
-    const missingModule = await import(`../ServerLeaseIssuer.ts?missing=${Date.now()}`);
+    const missingSpecifier = `../ServerLeaseIssuer.ts?missing=${Date.now()}`;
+    const missingModule = await import(missingSpecifier);
     await assert.rejects(
       missingModule.ServerLeaseIssuer.initialize(),
       /LEASE_PRIVATE_KEY_REQUIRED/
@@ -68,7 +71,8 @@ async function testProductionFailsClosedWithoutOrWithMalformedKey() {
       x: 'not-empty',
       y: 'not-empty',
     });
-    const malformedModule = await import(`../ServerLeaseIssuer.ts?malformed=${Date.now()}`);
+    const malformedSpecifier = `../ServerLeaseIssuer.ts?malformed=${Date.now()}`;
+    const malformedModule = await import(malformedSpecifier);
     await assert.rejects(
       malformedModule.ServerLeaseIssuer.initialize(),
       /INVALID_LEASE_PRIVATE_KEY_JWK/
