@@ -65,6 +65,7 @@ function getNodeAdmin() {
     } catch (error: any) {
       adminInstance = null;
       firestoreModule = null;
+      // Log only the module-load error code/message; never expose environment values or credentials.
       const reason = error?.code ? `${error.code}: ${error.message}` : (error?.message || 'unknown error');
       if (isProductionEnvironment()) {
         throw new Error(`Firebase Admin SDK and Firestore modules are required in production but could not be loaded: ${reason}`);
