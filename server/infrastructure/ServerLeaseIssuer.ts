@@ -74,15 +74,19 @@ export class ServerLeaseIssuer {
     const publicJwk: JsonWebKey = {
       kty: 'EC',
       crv: 'P-256',
-      x: parsedJwk.x,
-      y: parsedJwk.y,
+      x: parsedJwk.x.trim(),
+      y: parsedJwk.y.trim(),
       ext: true,
       key_ops: ['verify'],
     };
 
     try {
       const privateJwk: JsonWebKey = {
-        ...parsedJwk,
+        kty: 'EC',
+        crv: 'P-256',
+        d: parsedJwk.d!.trim(),
+        x: parsedJwk.x!.trim(),
+        y: parsedJwk.y!.trim(),
         key_ops: ['sign'],
       };
       const [privateKey, publicKey] = await Promise.all([
