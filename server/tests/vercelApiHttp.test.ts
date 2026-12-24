@@ -124,7 +124,8 @@ export async function runVercelApiHttpTests(): Promise<{
       try {
         const response = await sendHttpRequest(port, '/api/health', 'GET');
         assert.equal(response.statusCode, 200, response.body);
-        const csp = response.headers['content-security-policy'];
+        const cspHeader = response.headers['content-security-policy'];
+        const csp = Array.isArray(cspHeader) ? cspHeader.join(' ') : cspHeader;
         assert.equal(typeof csp, 'string', 'Content-Security-Policy header must be present.');
         for (const domain of [
           'https://firestore.googleapis.com',
