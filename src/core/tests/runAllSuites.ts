@@ -39,6 +39,7 @@ import { accountService } from '../services/account.service';
 import { FinancialAuditSnapshotP2B13TestSuite } from './financialAuditSnapshotP2B13.test';
 import { TransactionConcurrencySafetyTestSuite } from './transactionConcurrencySafety.test';
 import { runServerInfrastructureP0Tests } from '../../../server/infrastructure/__tests__/serverInfrastructureP0.test';
+import { CryptoChunkedBase64TestSuite } from './cryptoChunkedBase64.test';
 
 async function main() {
   console.log('====================================================');
@@ -770,6 +771,27 @@ async function main() {
     }
   } catch (err: any) {
     console.error('Server Infrastructure P0 suite crashed:', err);
+    totalFailed += 1;
+    totalCount += 1;
+  }
+
+  // --- CRIT-04: Chunked Base64 for large encrypted backups ---
+  console.log('\n--- [CRIT-04] Chunked Base64 Large Backup Round-Trip Tests ---');
+  try {
+    const cryptoChunked = await CryptoChunkedBase64TestSuite.runAll();
+    console.log(`CRIT-04 Chunked Base64 Result: Passed ${cryptoChunked.passed}/${cryptoChunked.total} (${Math.round(cryptoChunked.durationMs)}ms)`);
+    totalPassed += cryptoChunked.passed;
+    totalFailed += cryptoChunked.failed;
+    totalCount += cryptoChunked.total;
+    for (const result of cryptoChunked.results) {
+      if (result.passed) {
+        console.log(`  ✓ [${result.id}] ${result.title}`);
+      } else {
+        console.error(`  ❌ [${result.id}] ${result.title}: ${result.error}`);
+      }
+    }
+  } catch (err: any) {
+    console.error('CRIT-04 Chunked Base64 suite crashed:', err);
     totalFailed += 1;
     totalCount += 1;
   }
