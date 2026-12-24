@@ -142,10 +142,21 @@ export class High02RbacLedgerTestSuite {
     } finally {
       rbacGuard.setActiveActor(originalActor);
       try {
+        const cleanupEntityIds = [...accountIds, ...transactionIds];
         for (const id of transactionIds) {
           await db.transactions.delete(id);
         }
         await db.transactions.where('operationId').equals(doubleEntryOperationId).delete();
+        for (const id of cleanupEntityIds) {
+          await db.syncQueue.where('entityId').equals(id).delete();
+          await db.pendingSideEffects.where('sourceId').equals(id).delete();
+          await db.financialAuditLogs.where('targetId').equals(id).delete();
+        }
+        const testActorIds = new Set([ownerActor.id, accountantActor.id, viewerActor.id]);
+        const auditEntries = await db.auditTrail.toArray();
+        await db.auditTrail.bulkDelete(
+          auditEntries.filter((entry) => testActorIds.has(entry.actor.id)).map((entry) => entry.id)
+        );
         for (const id of accountIds) {
           await db.accounts.delete(id);
         }
