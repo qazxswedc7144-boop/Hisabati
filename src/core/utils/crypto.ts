@@ -113,6 +113,11 @@ function buildCanonicalContent(payload: {
   if (payload.schemaVersion >= 6) {
     base.totalDebitMinor = payload.totalDebitMinor;
     base.totalCreditMinor = payload.totalCreditMinor;
+    // Optional V6 metadata extension: preserve old hashes when absent, but protect
+    // currency-separated totals whenever the new field is present.
+    if (payload.totalsByCurrency !== undefined) {
+      base.totalsByCurrency = payload.totalsByCurrency;
+    }
     base.accounts = (payload.accounts || []).map((a) => ({
       id: a.id,
       name: a.name,
@@ -135,11 +140,6 @@ function buildCanonicalContent(payload: {
       postedAt: t.postedAt,
       updatedAt: t.updatedAt,
     }));
-    // Optional V6 metadata extension: preserve old hashes when absent, but protect
-    // currency-separated totals whenever the new field is present.
-    if (payload.totalsByCurrency !== undefined) {
-      base.totalsByCurrency = payload.totalsByCurrency;
-    }
   }
 
   return JSON.stringify(base);
@@ -323,6 +323,50 @@ const LEGACY_KEY_STORAGE = 'hisabati_backup_master_key_v1';
 const PROTECTED_KEY_STORAGE = 'hisabati_backup_protected_key_v2';
 const DEVICE_SALT_STORAGE = 'hisabati_device_salt_v1';
 
+const BASE64_CHUNK_SIZE = 0x8000;
+
+/**
+ * Encodes bytes as Base64 without spreading a large typed array into one call.
+ * The binary string is assembled in bounded chunks before browser btoa is used.
+ */
+function bytesToBase64(bytes: Uint8Array): string {
+  if (typeof btoa === 'function') {
+    let binaryString = '';
+    for (let offset = 0; offset < bytes.length; offset += BASE64_CHUNK_SIZE) {
+      const chunk = bytes.subarray(offset, Math.min(offset + BASE64_CHUNK_SIZE, bytes.length));
+      binaryString += String.fromCharCode(...chunk);
+    }
+    return btoa(binaryString);
+  }
+
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+
+  throw new Error('Base64 encoding is not available in this environment.');
+}
+
+/**
+ * Decodes Base64 into bytes without argument spreading, including large backups.
+ */
+function base64ToBytes(base64: string): Uint8Array {
+  if (typeof atob === 'function') {
+    const binaryString = atob(base64);
+    const bytes = new Uint8Array(binaryString.length);
+    for (let i = 0; i < binaryString.length; i++) {
+      bytes[i] = binaryString.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  if (typeof Buffer !== 'undefined') {
+    return new Uint8Array(Buffer.from(base64, 'base64'));
+  }
+
+  throw new Error('Base64 decoding is not available in this environment.');
+}
+
+
 // Polyfill localStorage for Node.js test environment if not present
 if (typeof localStorage === 'undefined' && typeof global !== 'undefined') {
   const store = new Map<string, string>();
@@ -398,8 +442,7 @@ export async function importMasterEncryptionKey(keyHex: string): Promise<void> {
     keyBytes
   );
 
-  const cipherArray = Array.from(new Uint8Array(cipherBuffer));
-  const cipherText = btoa(String.fromCharCode(...cipherArray));
+  const cipherText = bytesToBase64(new Uint8Array(cipherBuffer));
   const ivHex = Array.from(iv).map((b) => b.toString(16).padStart(2, '0')).join('');
 
   if (typeof localStorage !== 'undefined') {
@@ -450,11 +493,7 @@ async function getOrCreateMasterEncryptionKey(): Promise<CryptoKey> {
           const matches = ivHex.match(/.{1,2}/g);
           const iv = new Uint8Array(matches ? matches.map((b) => parseInt(b, 16)) : []);
 
-          const binaryString = atob(cipherText);
-          const cipherBytes = new Uint8Array(binaryString.length);
-          for (let i = 0; i < binaryString.length; i++) {
-            cipherBytes[i] = binaryString.charCodeAt(i);
-          }
+          const cipherBytes = base64ToBytes(cipherText);
 
           const plainBuffer = await crypto.subtle.decrypt(
             { name: 'AES-GCM', iv },
@@ -496,8 +535,7 @@ export async function encryptBackupPayload(payload: any): Promise<{ cipherText: 
     plainTextBuffer
   );
 
-  const cipherArray = Array.from(new Uint8Array(cipherBuffer));
-  const cipherText = btoa(String.fromCharCode(...cipherArray));
+  const cipherText = bytesToBase64(new Uint8Array(cipherBuffer));
   const ivHex = Array.from(iv)
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
@@ -510,12 +548,7 @@ export async function decryptBackupPayload(cipherText: string, ivHex: string): P
   const matches = ivHex.match(/.{1,2}/g);
   const iv = new Uint8Array(matches ? matches.map((b) => parseInt(b, 16)) : []);
 
-  const binaryString = atob(cipherText);
-  const len = binaryString.length;
-  const cipherBytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    cipherBytes[i] = binaryString.charCodeAt(i);
-  }
+  const cipherBytes = base64ToBytes(cipherText);
 
   const plainBuffer = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv },
