@@ -42,6 +42,7 @@ import { runServerInfrastructureP0Tests } from '../../../server/infrastructure/_
 import { CryptoChunkedBase64TestSuite } from './cryptoChunkedBase64.test';
 import { High01DeletedAtTestSuite } from './high01DeletedAt.test';
 import { High02RbacLedgerTestSuite } from './high02RbacLedger.test';
+import { runVercelApiHttpTests } from '../../../server/tests/vercelApiHttp.test';
 
 async function main() {
   console.log('====================================================');
