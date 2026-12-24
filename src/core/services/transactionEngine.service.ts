@@ -94,6 +94,12 @@ export class FinancialTransactionEngine {
    */
   async postTransaction(id: string, actor?: AuditActor): Promise<Transaction> {
     const currentActor = actor || rbacGuard.getActiveActor();
+    await rbacGuard.assertPermission('transactions:update', {
+      actor: currentActor,
+      targetType: 'transaction',
+      targetId: id,
+      details: `ترحيل القيد المالي رقم ${id}`,
+    });
     const existing = await db.transactions.get(id);
     if (!existing) throw new Error('العملية غير موجودة');
     if (existing.status === 'posted') return existing;
@@ -458,6 +464,11 @@ export class FinancialTransactionEngine {
    */
   async createDoubleEntry(dto: CreateDoubleEntryDTO, actor?: AuditActor): Promise<Transaction[]> {
     const currentActor = actor || rbacGuard.getActiveActor();
+    await rbacGuard.assertPermission('transactions:create', {
+      actor: currentActor,
+      targetType: 'transaction',
+      details: 'إنشاء قيد يومية مزدوج',
+    });
     const freshSettings = await settingsRepository.getSettings();
     const currency = dto.currency || freshSettings.currency || 'YER';
     const date = dto.date || new Date().toISOString().split('T')[0];
