@@ -41,6 +41,7 @@ import { TransactionConcurrencySafetyTestSuite } from './transactionConcurrencyS
 import { runServerInfrastructureP0Tests } from '../../../server/infrastructure/__tests__/serverInfrastructureP0.test';
 import { CryptoChunkedBase64TestSuite } from './cryptoChunkedBase64.test';
 import { High01DeletedAtTestSuite } from './high01DeletedAt.test';
+import { High02RbacLedgerTestSuite } from './high02RbacLedger.test';
 
 async function main() {
   console.log('====================================================');
@@ -815,6 +816,27 @@ async function main() {
     }
   } catch (err: any) {
     console.error('HIGH-01 suite crashed:', err);
+    totalFailed += 1;
+    totalCount += 1;
+  }
+
+  // --- HIGH-02: RBAC enforcement for posting and double-entry ledger operations ---
+  console.log('\\n--- [HIGH-02] Ledger Posting & Double-Entry RBAC Regression Tests ---');
+  try {
+    const high02 = await High02RbacLedgerTestSuite.runAll();
+    console.log(`HIGH-02 Result: Passed ${high02.passed}/${high02.total}`);
+    totalPassed += high02.passed;
+    totalFailed += high02.failed;
+    totalCount += high02.total;
+    for (const result of high02.results) {
+      if (result.passed) {
+        console.log(`  ✓ ${result.title}`);
+      } else {
+        console.error(`  ❌ ${result.title}: ${result.error}`);
+      }
+    }
+  } catch (err: any) {
+    console.error('HIGH-02 suite crashed:', err);
     totalFailed += 1;
     totalCount += 1;
   }
