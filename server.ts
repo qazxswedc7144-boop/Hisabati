@@ -892,7 +892,8 @@ ${JSON.stringify(safeAccountContext).slice(0, 5000)}
       });
 
       if (!result.success) {
-        return res.status(403).json({
+        const statusCode = result.error?.code?.startsWith('TOKEN_') ? 401 : 403;
+        return res.status(statusCode).json({
           success: false,
           verified: false,
           authMembershipStatus: result.authMembershipStatus,
