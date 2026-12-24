@@ -12,7 +12,7 @@ import { privacyGateway } from './src/core/services/ai/PrivacyGateway';
 
 // Initialize Firebase Admin SDK on server start
 initFirebaseAdmin();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 // Sanitize untrusted text before including it in an AI prompt.
 const sanitizeAIText = (
@@ -865,7 +865,7 @@ ${JSON.stringify(safeAccountContext).slice(0, 5000)}
 
       // SEC-04 Input Validation
       if (!idToken || typeof idToken !== 'string' || idToken.length > 8192) {
-        return res.status(400).json({
+        return res.status(401).json({
           success: false,
           verified: false,
           authMembershipStatus: 'authenticated_no_membership',
@@ -990,6 +990,15 @@ export async function startServer() {
   const app = createApp();
   const server = http.createServer(app);
 
+  // Vercel serves the exported Express app directly; tests must never bind a port.
+  if (
+    process.env.VERCEL === '1' ||
+    process.env.VITEST === 'true' ||
+    Boolean(process.env.NODE_TEST_CONTEXT)
+  ) {
+    return server;
+  }
+
   // Vite development middleware or production static serving
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -1018,7 +1027,8 @@ export async function startServer() {
 
 // Start the server when executed as main script (both tsx server.ts and node dist/server.cjs)
 const isMainScript =
-  !process.env.VITEST &&
+  process.env.VERCEL !== '1' &&
+  process.env.VITEST !== 'true' &&
   !process.env.NODE_TEST_CONTEXT &&
   process.argv[1] &&
   (process.argv[1].endsWith('server.ts') ||
@@ -1031,3 +1041,5 @@ if (isMainScript) {
   });
 }
 
+// Vercel Services consumes the Express application without opening a listener.
+export default createApp();
