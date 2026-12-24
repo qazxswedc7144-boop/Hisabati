@@ -6,7 +6,7 @@ import {
   fromMinorUnits,
   computeAccountMetricsFromTransactions,
 } from '@/core/utils/financial';
-import { getCurrencyDecimals } from '@/core/money/currency';
+import { getCurrencyDecimals, getCurrencyConfig } from '@/core/money/currency';
 import { financialHealthEngine } from './FinancialHealthEngine.service';
 
 import { settingsRepository } from '@/core/repositories/settings.repository';
@@ -35,10 +35,14 @@ export class FinancialRiskDetector {
     customTransactions?: Transaction[],
     customAccounts?: Account[]
   ): Promise<FinancialRiskAlert[]> {
-    const activeCurrency = await settingsRepository.get<CurrencyCode>('currency', 'YER') || 'YER';
-    const decimals = getCurrencyDecimals(activeCurrency);
-
     const accounts = customAccounts ?? (await db.accounts.toArray());
+    const systemCurrency = (await settingsRepository.get<CurrencyCode>('currency', 'YER')) || 'YER';
+    const accountCurrencies = new Set(accounts.map(account => account.currency || systemCurrency));
+    if (accountCurrencies.size > 1) {
+      throw new Error('[Financial Safety] Risk detection cannot combine accounts with different currencies; analyze one currency at a time.');
+    }
+    const activeCurrency = accountCurrencies.values().next().value || systemCurrency;
+    const decimals = getCurrencyDecimals(activeCurrency);
     
     let transactions: Transaction[];
     if (customTransactions) {
@@ -83,7 +87,7 @@ export class FinancialRiskDetector {
         let balanceMinor = acc.currentBalanceMinor || 0;
         if (customTransactions) {
           const accTxs = txByAccount.get(acc.id) || [];
-          balanceMinor = computeAccountMetricsFromTransactions(accTxs).currentBalanceMinor;
+          balanceMinor = computeAccountMetricsFromTransactions(accTxs, acc.currency || activeCurrency).currentBalanceMinor;
         }
 
         if (balanceMinor > 0) {
@@ -95,7 +99,7 @@ export class FinancialRiskDetector {
               category: 'CONCENTRATION',
               severity: isCritical ? 'CRITICAL' : 'HIGH',
               titleAr: `تركز مالي مرتفع على حساب: ${acc.name}`,
-              descriptionAr: `يمثل هذا الحساب ${ratio.toFixed(1)}% من إجمالي المستحقات والديون المترتبة لك، بمبلغ ${fromMinorUnits(balanceMinor, decimals).toLocaleString('ar-EG')} ر.ي.`,
+              descriptionAr: `يمثل هذا الحساب ${ratio.toFixed(1)}% من إجمالي المستحقات والديون المترتبة لك، بمبلغ ${fromMinorUnits(balanceMinor, decimals).toLocaleString('ar-EG')} ${getCurrencyConfig(activeCurrency).symbolAr}.`,
               recommendationAr: `ينصح بتجميد السحب الآجل مؤقتاً لهذا الحساب وتقسيم مبالغ السداد إلى أقساط سريعة لتخفيف مخاطر التعثر.`,
               affectedAccountId: acc.id,
               affectedAccountName: acc.name,
@@ -116,7 +120,7 @@ export class FinancialRiskDetector {
       
       if (customTransactions) {
         const accTxs = txByAccount.get(acc.id) || [];
-        const metrics = computeAccountMetricsFromTransactions(accTxs);
+        const metrics = computeAccountMetricsFromTransactions(accTxs, acc.currency || activeCurrency);
         balanceMinor = metrics.currentBalanceMinor;
         lastActivityDate = metrics.lastTransactionDate;
       }
@@ -133,7 +137,7 @@ export class FinancialRiskDetector {
               category: 'STAGNANCY',
               severity: isHigh ? 'HIGH' : 'MEDIUM',
               titleAr: `حساب راكد دون سداد منذ ${daysSincePayment} يوم`,
-              descriptionAr: `لم يسجل العميل (${acc.name}) أي عملية سداد منذ تاريخ ${lastActivityDate}، والمبلغ المستحق ${fromMinorUnits(balanceMinor, decimals).toLocaleString('ar-EG')} ر.ي.`,
+              descriptionAr: `لم يسجل العميل (${acc.name}) أي عملية سداد منذ تاريخ ${lastActivityDate}، والمبلغ المستحق ${fromMinorUnits(balanceMinor, decimals).toLocaleString('ar-EG')} ${getCurrencyConfig(activeCurrency).symbolAr}.`,
               recommendationAr: `إرسال كشف حساب فوري عبر واتساب أو الاتصال المباشر لطلب تسوية فورية وتجنب انتقال الدين للشطب.`,
               affectedAccountId: acc.id,
               affectedAccountName: acc.name,
@@ -153,7 +157,7 @@ export class FinancialRiskDetector {
         category: 'LIQUIDITY',
         severity: 'HIGH',
         titleAr: 'عجز في صافي المركز المالي',
-        descriptionAr: `إجمالي الديون والالتزامات عليك (${healthSummary.totalPayables.toLocaleString('ar-EG')} ر.ي) تفوق إجمالي مستحقاتك (${healthSummary.totalReceivables.toLocaleString('ar-EG')} ر.ي).`,
+        descriptionAr: `إجمالي الديون والالتزامات عليك (${healthSummary.totalPayables.toLocaleString('ar-EG')} ${getCurrencyConfig(activeCurrency).symbolAr}) تفوق إجمالي مستحقاتك (${healthSummary.totalReceivables.toLocaleString('ar-EG')} ${getCurrencyConfig(activeCurrency).symbolAr}).`,
         recommendationAr: 'ينصح بالتركيز الفوري على تحصيل الديون القائمة وتقنين النفقات والالتزامات الخارجية حتى استعادة التوازن.',
         metricValue: healthSummary.netPosition,
         threshold: 0,

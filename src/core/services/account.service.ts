@@ -24,9 +24,9 @@ export class AccountService {
 
   async getAll(includeArchived = false): Promise<Account[]> {
     if (includeArchived) {
-      return await db.accounts.orderBy('name').toArray();
+      return await db.accounts.orderBy('name').filter((account) => !account.deletedAt).toArray();
     }
-    return await db.accounts.where('archived').equals(0).toArray();
+    return await db.accounts.where('archived').equals(0).filter((account) => !account.deletedAt).toArray();
   }
 
   async getById(id: string): Promise<Account | undefined> {
@@ -559,7 +559,7 @@ export class AccountService {
     const q = query.trim().toLowerCase();
     let queryObj = db.accounts.toCollection();
 
-    let list = await queryObj.toArray();
+    let list = (await queryObj.toArray()).filter((account) => !account.deletedAt);
 
     if (filter === 'archived') {
       list = list.filter((a) => a.archived === 1);

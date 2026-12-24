@@ -35,9 +35,6 @@ export class CashFlowAnalyzer {
     customTransactions?: Transaction[],
     limitPeriods: number = 12
   ): Promise<CashFlowAnalysis> {
-    const activeCurrency = await settingsRepository.get<CurrencyCode>('currency', 'YER') || 'YER';
-    const decimals = getCurrencyDecimals(activeCurrency);
-
     let transactions: Transaction[];
     
     if (customTransactions) {
@@ -63,6 +60,22 @@ export class CashFlowAnalyzer {
         .aboveOrEqual(startDateStr)
         .toArray();
     }
+
+    // Resolve legacy rows using their account currency before applying the system default.
+    // Scalar cash-flow totals must never mix currencies or infer a legacy row from the wrong system setting.
+    const systemCurrency = (await settingsRepository.get<CurrencyCode>('currency', 'YER')) || 'YER';
+    const accounts = await db.accounts.toArray();
+    const accountCurrencyById = new Map(accounts.map(account => [account.id, account.currency || systemCurrency]));
+    const transactionCurrencies = new Set<CurrencyCode>(
+      transactions.map(transaction =>
+        (transaction.currency || accountCurrencyById.get(transaction.accountId) || systemCurrency) as CurrencyCode
+      )
+    );
+    if (transactionCurrencies.size > 1) {
+      throw new Error('[Financial Safety] Cash-flow analysis cannot combine transactions with different currencies; analyze one currency at a time.');
+    }
+    const activeCurrency = transactionCurrencies.values().next().value || systemCurrency;
+    const decimals = getCurrencyDecimals(activeCurrency);
 
     // Sort transactions chronologically (oldest to newest)
     const sorted = [...transactions].sort((a, b) => {

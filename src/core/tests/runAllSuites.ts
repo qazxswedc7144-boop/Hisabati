@@ -40,6 +40,7 @@ import { FinancialAuditSnapshotP2B13TestSuite } from './financialAuditSnapshotP2
 import { TransactionConcurrencySafetyTestSuite } from './transactionConcurrencySafety.test';
 import { runServerInfrastructureP0Tests } from '../../../server/infrastructure/__tests__/serverInfrastructureP0.test';
 import { CryptoChunkedBase64TestSuite } from './cryptoChunkedBase64.test';
+import { High01DeletedAtTestSuite } from './high01DeletedAt.test';
 
 async function main() {
   console.log('====================================================');
@@ -792,6 +793,28 @@ async function main() {
     }
   } catch (err: any) {
     console.error('CRIT-04 Chunked Base64 suite crashed:', err);
+    totalFailed += 1;
+    totalCount += 1;
+  }
+
+
+  // --- HIGH-01: Exclude soft-deleted accounts from account lists and currency summaries ---
+  console.log('\\n--- [HIGH-01] Soft-Deleted Account Exclusion Regression Tests ---');
+  try {
+    const high01 = await High01DeletedAtTestSuite.runAll();
+    console.log(`HIGH-01 Result: Passed ${high01.passed}/${high01.total}`);
+    totalPassed += high01.passed;
+    totalFailed += high01.failed;
+    totalCount += high01.total;
+    for (const result of high01.results) {
+      if (result.passed) {
+        console.log(`  ✓ ${result.title}`);
+      } else {
+        console.error(`  ❌ ${result.title}: ${result.error}`);
+      }
+    }
+  } catch (err: any) {
+    console.error('HIGH-01 suite crashed:', err);
     totalFailed += 1;
     totalCount += 1;
   }

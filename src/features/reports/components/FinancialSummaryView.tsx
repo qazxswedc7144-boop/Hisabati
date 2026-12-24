@@ -40,6 +40,7 @@ export const FinancialSummaryView: React.FC = () => {
     endDate: formatISODate(new Date()),
   });
   const [report, setReport] = useState<FinancialSummaryReport | null>(null);
+  const displayCurrency = report?.currency || currency;
   const [loading, setLoading] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -78,7 +79,7 @@ export const FinancialSummaryView: React.FC = () => {
   const handleExportExcel = async () => {
     if (!report) return;
     try {
-      const blob = await excelGenerator.generateFinancialSummaryExcel(report, currency);
+      const blob = await excelGenerator.generateFinancialSummaryExcel(report, displayCurrency);
       const filename = `ملخص_حركة_الفترة_${new Date().toISOString().split('T')[0]}.xlsx`;
       excelGenerator.downloadBlob(blob, filename);
       showToast('تم تصدير الملخص المالي بصيغة Excel بنجاح', 'success');
@@ -305,7 +306,7 @@ export const FinancialSummaryView: React.FC = () => {
                 <TrendingUp className="w-5 h-5 text-emerald-600" />
               </div>
               <div className="text-xl sm:text-2xl font-black text-emerald-700 dark:text-emerald-300 tabular-nums font-mono">
-                +{formatCurrency(report.totalDebit, currency)}
+                +{formatCurrency(report.totalDebit, displayCurrency)}
               </div>
               <span className="text-[11px] text-emerald-600/80 dark:text-emerald-400/80 mt-1 block">
                 أموال قمت بإقراضها أو إعطائها خلال الفترة
@@ -321,7 +322,7 @@ export const FinancialSummaryView: React.FC = () => {
                 <TrendingDown className="w-5 h-5 text-rose-600" />
               </div>
               <div className="text-xl sm:text-2xl font-black text-rose-700 dark:text-rose-300 tabular-nums font-mono">
-                -{formatCurrency(report.totalCredit, currency)}
+                -{formatCurrency(report.totalCredit, displayCurrency)}
               </div>
               <span className="text-[11px] text-rose-600/80 dark:text-rose-400/80 mt-1 block">
                 أموال قمت باقتراضها أو استلامها خلال الفترة
@@ -343,7 +344,7 @@ export const FinancialSummaryView: React.FC = () => {
                     : 'text-amber-600 dark:text-amber-400'
                 }`}
               >
-                {formatCurrency(report.netBalance, currency)}
+                {formatCurrency(report.netBalance, displayCurrency)}
               </div>
               <span className="text-[11px] text-slate-500 mt-1 block">
                 {(report.netMinor !== undefined ? report.netMinor >= 0 : report.netBalance >= 0)
@@ -447,7 +448,7 @@ export const FinancialSummaryView: React.FC = () => {
                   </span>
                 </div>
                 <div className="text-lg font-black text-emerald-700 dark:text-emerald-300 tabular-nums font-mono mt-2">
-                  +{formatCurrency(report.owedToMeTotal, currency)}
+                  +{formatCurrency(report.owedToMeTotal, displayCurrency)}
                 </div>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-1">
                   يشكلون {owedToMePercent}% من إجمالي الحسابات
@@ -466,7 +467,7 @@ export const FinancialSummaryView: React.FC = () => {
                   </span>
                 </div>
                 <div className="text-lg font-black text-rose-700 dark:text-rose-300 tabular-nums font-mono mt-2">
-                  -{formatCurrency(report.owedByMeTotal, currency)}
+                  -{formatCurrency(report.owedByMeTotal, displayCurrency)}
                 </div>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-1">
                   يشكلون {owedByMePercent}% من إجمالي الحسابات
@@ -485,7 +486,7 @@ export const FinancialSummaryView: React.FC = () => {
                   </span>
                 </div>
                 <div className="text-lg font-black text-slate-700 dark:text-slate-300 tabular-nums font-mono mt-2">
-                  {formatCurrency(0, currency)}
+                  {formatCurrency(0, displayCurrency)}
                 </div>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-1">
                   حسابات رصيدها الحالي صفر ومتوازنة
@@ -511,10 +512,10 @@ export const FinancialSummaryView: React.FC = () => {
               <div className="w-full overflow-x-auto py-2">
                 <div className="min-w-[500px] h-48 relative flex items-end gap-2 px-2 pt-6 pb-2">
                   {(() => {
-                    const values = report.dailyBreakdown.map(d => d.netMinor !== undefined ? d.netMinor : decimalToMinor(d.net, currency));
+                    const values = report.dailyBreakdown.map(d => d.netMinor !== undefined ? d.netMinor : decimalToMinor(d.net, displayCurrency));
                     const maxVal = Math.max(...values.map(v => Math.abs(v)), 1);
                     return report.dailyBreakdown.map((day, idx) => {
-                      const netVal = day.netMinor !== undefined ? day.netMinor : decimalToMinor(day.net, currency);
+                      const netVal = day.netMinor !== undefined ? day.netMinor : decimalToMinor(day.net, displayCurrency);
                       const isPositive = netVal >= 0;
                       const heightPercent = Math.min(100, Math.max(12, Math.round((Math.abs(netVal) / maxVal) * 75)));
                       
@@ -522,7 +523,7 @@ export const FinancialSummaryView: React.FC = () => {
                         <div key={day.date} className="flex-1 flex flex-col items-center h-full justify-end group relative">
                           {/* Tooltip on hover */}
                           <div className="absolute -top-8 bg-slate-900 text-white text-[10px] font-mono px-2 py-1 rounded-md opacity-0 group-hover:opacity-100 transition whitespace-nowrap z-20 pointer-events-none shadow-md">
-                            {formatDate(day.date, 'short')}: {formatCurrency(day.net, currency)}
+                            {formatDate(day.date, 'short')}: {formatCurrency(day.net, displayCurrency)}
                           </div>
 
                           <div 
@@ -584,13 +585,13 @@ export const FinancialSummaryView: React.FC = () => {
                           <div className="bg-slate-50 dark:bg-slate-800/40 p-2 rounded-xl">
                             <span className="text-[10px] text-slate-500 block mb-0.5">لك (+)</span>
                             <span className="font-mono font-bold text-emerald-600 tabular-nums">
-                              {hasDebit ? `+${formatCurrency(day.debit, currency)}` : '—'}
+                              {hasDebit ? `+${formatCurrency(day.debit, displayCurrency)}` : '—'}
                             </span>
                           </div>
                           <div className="bg-slate-50 dark:bg-slate-800/40 p-2 rounded-xl">
                             <span className="text-[10px] text-slate-500 block mb-0.5">عليك (-)</span>
                             <span className="font-mono font-bold text-rose-600 tabular-nums">
-                              {hasCredit ? `-${formatCurrency(day.credit, currency)}` : '—'}
+                              {hasCredit ? `-${formatCurrency(day.credit, displayCurrency)}` : '—'}
                             </span>
                           </div>
                         </div>
@@ -606,7 +607,7 @@ export const FinancialSummaryView: React.FC = () => {
                                 : 'text-slate-500'
                             }`}
                           >
-                            {formatCurrency(day.net, currency)}
+                            {formatCurrency(day.net, displayCurrency)}
                           </span>
                         </div>
                       </div>
@@ -642,10 +643,10 @@ export const FinancialSummaryView: React.FC = () => {
                               {day.transactionCount}
                             </td>
                             <td className="py-2.5 px-4 font-bold font-mono text-emerald-600 tabular-nums">
-                              {hasDebit ? `+${formatCurrency(day.debit, currency)}` : '—'}
+                              {hasDebit ? `+${formatCurrency(day.debit, displayCurrency)}` : '—'}
                             </td>
                             <td className="py-2.5 px-4 font-bold font-mono text-rose-600 tabular-nums">
-                              {hasCredit ? `-${formatCurrency(day.credit, currency)}` : '—'}
+                              {hasCredit ? `-${formatCurrency(day.credit, displayCurrency)}` : '—'}
                             </td>
                             <td
                               className={`py-2.5 px-4 font-extrabold font-mono tabular-nums ${
@@ -656,7 +657,7 @@ export const FinancialSummaryView: React.FC = () => {
                                   : 'text-slate-500'
                               }`}
                             >
-                              {formatCurrency(day.net, currency)}
+                              {formatCurrency(day.net, displayCurrency)}
                             </td>
                           </tr>
                         );
