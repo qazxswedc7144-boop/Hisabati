@@ -61,7 +61,7 @@ export class High02RbacLedgerTestSuite {
         accountId: accountOne.id,
         type: 'debit',
         amount: 125,
-        amountMinor: 12500,
+        amountMinor: 125,
         currency: 'YER',
         date: now.slice(0, 10),
         note: 'HIGH-02 posting permission regression',
@@ -94,8 +94,8 @@ export class High02RbacLedgerTestSuite {
           date: now.slice(0, 10),
           operationId: doubleEntryOperationId,
           entries: [
-            { accountId: accountOne.id, type: 'debit', amount: 75, amountMinor: 7500 },
-            { accountId: accountTwo.id, type: 'credit', amount: 75, amountMinor: 7500 },
+            { accountId: accountOne.id, type: 'debit', amount: 75, amountMinor: 75 },
+            { accountId: accountTwo.id, type: 'credit', amount: 75, amountMinor: 75 },
           ],
         });
       } catch (error: any) {
@@ -120,8 +120,8 @@ export class High02RbacLedgerTestSuite {
         date: now.slice(0, 10),
         operationId: doubleEntryOperationId,
         entries: [
-          { accountId: accountOne.id, type: 'debit', amount: 75, amountMinor: 7500 },
-          { accountId: accountTwo.id, type: 'credit', amount: 75, amountMinor: 7500 },
+          { accountId: accountOne.id, type: 'debit', amount: 75, amountMinor: 75 },
+          { accountId: accountTwo.id, type: 'credit', amount: 75, amountMinor: 75 },
         ],
       });
       if (createdEntries.length !== 2) {
