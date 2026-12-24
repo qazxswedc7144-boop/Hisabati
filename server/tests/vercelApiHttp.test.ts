@@ -96,7 +96,23 @@ export async function runVercelApiHttpTests(): Promise<{
       assert.equal(response.statusCode, 401, response.body);
     });
 
-    await check('VERCEL-HTTP-04', 'Importing server.ts with VERCEL=1 never opens an HTTP listener', async () => {
+    await check('VERCEL-HTTP-04', 'Membership verification rejects an invalid token with HTTP 401', async () => {
+      const response = await sendHttpRequest(port, '/api/tenant/verify-membership', 'POST', {
+        idToken: 'not-a-valid-firebase-token',
+        organizationId: 'org-vercel-http-test',
+      });
+      assert.equal(response.statusCode, 401, response.body);
+    });
+
+    await check('VERCEL-HTTP-05', 'Lease issuance rejects an invalid token with HTTP 401', async () => {
+      const response = await sendHttpRequest(port, '/api/tenant/issue-lease', 'POST', {
+        idToken: 'not-a-valid-firebase-token',
+        organizationId: 'org-vercel-http-test',
+      });
+      assert.equal(response.statusCode, 401, response.body);
+    });
+
+    await check('VERCEL-HTTP-06', 'Importing server.ts with VERCEL=1 never opens an HTTP listener', async () => {
       const serverPath = path.resolve(process.cwd(), 'server.ts');
       const moduleUrl = pathToFileURL(serverPath).href;
       const childScript = `
