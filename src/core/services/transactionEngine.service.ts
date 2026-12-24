@@ -899,7 +899,7 @@ export class FinancialTransactionEngine {
     // Recalculate each account in its own ledger currency. A global/system currency
     // must never be applied to every account because that mixes minor-unit scales.
     const fallbackCurrency = currency || systemCurrency;
-    const allAccounts = await db.accounts.toArray();
+    const allAccounts = (await db.accounts.toArray()).filter((account) => !account.deletedAt);
     let count = 0;
 
     const batchSize = 50;
