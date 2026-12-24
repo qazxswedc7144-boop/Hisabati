@@ -899,7 +899,7 @@ export class FinancialTransactionEngine {
     // Recalculate each account in its own ledger currency. A global/system currency
     // must never be applied to every account because that mixes minor-unit scales.
     const fallbackCurrency = currency || systemCurrency;
-    const allAccounts = (await db.accounts.toArray()).filter((account) => !account.deletedAt);
+    const allAccounts = await db.accounts.toArray();
     let count = 0;
 
     const batchSize = 50;
@@ -983,7 +983,7 @@ export class FinancialTransactionEngine {
     netBalanceMinor: number;
     byCurrency: Partial<Record<CurrencyCode, { totalDebit: number; totalDebitMinor: number; totalCredit: number; totalCreditMinor: number; netBalance: number; netBalanceMinor: number; totalTransactions: number }>>;
   }> {
-    const allAccounts = await db.accounts.toArray();
+    const allAccounts = (await db.accounts.toArray()).filter((account) => !account.deletedAt);
     const systemCurrency = await settingsRepository.get<CurrencyCode>('currency', 'YER');
     const { minorToDecimal } = await import('../money/converter');
     const byCurrency: Partial<Record<CurrencyCode, { totalDebit: number; totalDebitMinor: number; totalCredit: number; totalCreditMinor: number; netBalance: number; netBalanceMinor: number; totalTransactions: number }>> = {};
