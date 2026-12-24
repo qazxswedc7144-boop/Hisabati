@@ -843,6 +843,27 @@ async function main() {
   }
 
   console.log('\n====================================================');
+  // --- Vercel Services: Express API HTTP & serverless startup regression tests ---
+  console.log('\\n--- [Vercel Services] API HTTP & Serverless Startup Tests ---');
+  try {
+    const vercelApi = await runVercelApiHttpTests();
+    console.log(`Vercel API HTTP Result: Passed ${vercelApi.passed}/${vercelApi.total}`);
+    totalPassed += vercelApi.passed;
+    totalFailed += vercelApi.failed;
+    totalCount += vercelApi.total;
+    for (const result of vercelApi.results) {
+      if (result.passed) {
+        console.log(`  ✓ [${result.id}] ${result.title}`);
+      } else {
+        console.error(`  ❌ [${result.id}] ${result.title}: ${result.error}`);
+      }
+    }
+  } catch (err: any) {
+    console.error('Vercel API HTTP suite crashed:', err);
+    totalFailed += 1;
+    totalCount += 1;
+  }
+
   console.log(`🎉 GRAND TOTAL: ${totalPassed}/${totalCount} tests PASSED`);
   if (totalFailed > 0) {
     console.error(`⚠️ FAILED: ${totalFailed} tests`);
