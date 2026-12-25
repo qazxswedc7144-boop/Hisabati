@@ -1,5 +1,6 @@
 import express from 'express';
 import http from 'http';
+import { isIP } from 'node:net';
 import path from 'path';
 import { GoogleGenAI } from '@google/genai';
 import { ServerMembershipVerifier } from './server/infrastructure/ServerMembershipVerifier';
@@ -70,9 +71,11 @@ export function createApp() {
   // SEC-05: Disable fingerprinting headers
   app.disable('x-powered-by');
 
-  // SEC-02: Trust local reverse proxy (Nginx container ingress on 127.0.0.1 / localhost)
-  // Ensures express correctly reads loopback proxy hops when configured
-  app.set('trust proxy', 'loopback');
+  // Trust only the immediate platform proxy hop when explicitly deployed behind one.
+  // Otherwise trust loopback ingress only; never enable unrestricted proxy trust.
+  const trustProxyEnabled =
+    process.env.VERCEL === '1' || process.env.TRUST_PROXY === 'true';
+  app.set('trust proxy', trustProxyEnabled ? 1 : 'loopback');
 
   // SEC-05: Strict Security Headers (CSP, Frame Options, Sniffing, Referrer, HSTS)
   app.use((req, res, next) => {
@@ -95,10 +98,14 @@ export function createApp() {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
 
-    // Content-Security-Policy compliant with GIS, Google Fonts, and offline PWA assets
+    // Keep Vite HMR eval support in development only; production CSP must not allow eval.
+    const scriptSrc = process.env.NODE_ENV === 'production'
+      ? "'self' 'unsafe-inline' https://accounts.google.com https://apis.google.com"
+      : "'self' 'unsafe-inline' 'unsafe-eval' https://accounts.google.com https://apis.google.com";
+    // CSP supports Firebase Auth/Firestore and Google Drive integrations.
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://accounts.google.com https://www.googleapis.com https://generativelanguage.googleapis.com; frame-src https://accounts.google.com; object-src 'none';"
+      `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://accounts.google.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://oauth2.googleapis.com https://generativelanguage.googleapis.com; frame-src https://accounts.google.com; object-src 'none';`
     );
     next();
   });
@@ -183,40 +190,16 @@ export function createApp() {
   }
 
   /**
-   * Secure Client IP Extraction:
-   * 1. If connection arrives directly from a non-loopback address, use remoteAddress.
-   * 2. If connection arrives from trusted local loopback reverse proxy (Nginx on 127.0.0.1 / ::1),
-   *    safely inspect X-Real-IP or the last proxy entry in X-Forwarded-For.
-   * 3. Sanitizes and validates the extracted string to prevent key injection into the rate limit store.
+   * Use Express's proxy-aware client address resolution. The trust-proxy policy above
+   * is deliberately limited to one platform hop or loopback ingress; do not parse
+   * X-Forwarded-For / X-Real-IP directly because client-supplied values are spoofable.
    */
   const getClientIp = (req: express.Request): string => {
-    const rawRemote = req.socket?.remoteAddress || '';
-    const isLoopbackProxy =
-      rawRemote === '127.0.0.1' ||
-      rawRemote === '::1' ||
-      rawRemote === '::ffff:127.0.0.1';
-
-    let extractedIp = rawRemote;
-
-    if (isLoopbackProxy) {
-      const xRealIp = req.headers['x-real-ip'];
-      if (typeof xRealIp === 'string' && xRealIp.trim().length > 0) {
-        extractedIp = xRealIp.trim();
-      } else {
-        const xForwardedFor = req.headers['x-forwarded-for'];
-        if (typeof xForwardedFor === 'string' && xForwardedFor.trim().length > 0) {
-          // Take the client IP (first or trusted peer added by reverse proxy)
-          const parts = xForwardedFor.split(',').map((p) => p.trim());
-          if (parts.length > 0 && parts[0]) {
-            extractedIp = parts[0];
-          }
-        }
-      }
-    }
-
-    // Sanitize extracted IP to alphanumeric, colon and dot (prevent key collision / injection)
-    const sanitized = extractedIp.replace(/[^a-fA-F0-9.:]/g, '').slice(0, 45);
-    return sanitized.length > 0 ? sanitized : '127.0.0.1';
+    const candidate = req.ip || req.socket?.remoteAddress || '';
+    const normalized = candidate.startsWith('::ffff:')
+      ? candidate.slice('::ffff:'.length)
+      : candidate;
+    return isIP(normalized) ? normalized : '127.0.0.1';
   };
 
   const createRouteRateLimiter = (maxRequests: number, scope: string) => {
@@ -358,7 +341,7 @@ const requireFirebaseAuth = async (
   // ==========================================
   // 1. Server-side Gemini OCR Vision endpoint
   // ==========================================
-  app.post('/api/ocr/analyze', ocrConcurrencyGate, ocrLimiter, requireFirebaseAuth, async (req, res) => {
+  app.post('/api/ocr/analyze', ocrLimiter, requireFirebaseAuth, ocrConcurrencyGate, async (req, res) => {
     try {
       const { image, mimeType } = req.body || {};
 
@@ -645,13 +628,13 @@ ${sanitizedPrompt}
     }
   };
 
-  app.post('/api/ai/chat', aiConcurrencyGate, aiLimiter, requireFirebaseAuth, handleAiChat);
-  app.post('/api/ai/generate', aiConcurrencyGate, aiLimiter, requireFirebaseAuth, handleAiChat);
+  app.post('/api/ai/chat', aiLimiter, requireFirebaseAuth, aiConcurrencyGate, handleAiChat);
+  app.post('/api/ai/generate', aiLimiter, requireFirebaseAuth, aiConcurrencyGate, handleAiChat);
 
   // ==========================================
   // 3. Server-side AI Invoice Audit endpoint
   // ==========================================
-  app.post('/api/ai/audit-invoice', aiConcurrencyGate, aiLimiter, requireFirebaseAuth, async (req, res) => {
+  app.post('/api/ai/audit-invoice', aiLimiter, requireFirebaseAuth, aiConcurrencyGate, async (req, res) => {
     try {
       const { draft, accountContext } = req.body || {};
 
