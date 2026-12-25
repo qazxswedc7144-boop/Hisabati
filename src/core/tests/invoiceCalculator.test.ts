@@ -5,8 +5,8 @@ import {
   calculateInvoiceTotals,
   calculateLineGrossAmount,
 } from '../services/invoice/invoiceCalculator.service';
-import type { InvoiceLine, InvoiceLineInput } from '../../../shared/types/invoice.types';
-import type { Money } from '../../../shared/types/money.types';
+import type { InvoiceLine, InvoiceLineInput } from '../../shared/types/invoice.types';
+import type { Money } from '../../shared/types/money.types';
 
 const money = (amountMinor: number, currency = 'USD'): Money => ({
   amountMinor,
