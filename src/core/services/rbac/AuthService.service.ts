@@ -23,12 +23,48 @@ export class AuthService {
   private currentActor: AuditActor | null = null;
   private authStatus: AuthStatus = 'loading';
   private firebaseUser: User | null = null;
+  private authReadyResolved = false;
+  private readonly authReadyPromise: Promise<AuthStatus>;
+  private resolveAuthReady!: (status: AuthStatus) => void;
 
   private constructor() {
-    // Only initialize the auth listener. 
-    // The database initialization is orchestrated by TenantService 
-    // which is called by App.tsx to ensure correct sequencing.
+    this.authReadyPromise = new Promise<AuthStatus>((resolve) => {
+      this.resolveAuthReady = resolve;
+    });
+    // Only initialize the auth listener. The database initialization is
+    // orchestrated by TenantService after the first auth state is known.
     this.initializeAuthListener();
+  }
+
+  private markAuthReady(status: AuthStatus): void {
+    if (this.authReadyResolved) return;
+    this.authReadyResolved = true;
+    this.resolveAuthReady(status);
+  }
+
+  /**
+   * Waits for Firebase's initial auth callback. A bounded offline fallback
+   * prevents startup from hanging when Firebase cannot initialize/connect.
+   * The underlying readiness promise is shared by every caller.
+   */
+  public async waitForAuthReady(timeoutMs = 5000): Promise<AuthStatus> {
+    if (!auth) return 'unauthenticated';
+    if (this.authReadyResolved) return this.authStatus;
+
+    const boundedTimeout = Number.isFinite(timeoutMs) ? Math.max(0, timeoutMs) : 5000;
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<AuthStatus>((resolve) => {
+      timeoutHandle = setTimeout(() => {
+        if (this.authStatus === 'loading') this.authStatus = 'offline';
+        resolve(this.authStatus === 'loading' ? 'offline' : this.authStatus);
+      }, boundedTimeout);
+    });
+
+    try {
+      return await Promise.race([this.authReadyPromise, timeoutPromise]);
+    } finally {
+      if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
+    }
   }
 
   private async initializeDefaultDb(): Promise<void> {
@@ -49,6 +85,7 @@ export class AuthService {
     if (!auth) {
       this.currentActor = { ...this.DEFAULT_ACTOR };
       this.authStatus = 'unauthenticated';
+      this.markAuthReady('unauthenticated');
       return;
     }
     
@@ -66,7 +103,7 @@ export class AuthService {
         this.currentActor = { ...this.DEFAULT_ACTOR };
         this.authStatus = 'unauthenticated';
       }
-      
+      this.markAuthReady(this.authStatus);
     });
 
     // Simple connectivity check for offline status
