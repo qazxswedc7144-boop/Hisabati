@@ -44,7 +44,7 @@ const createAndUpgrade = async (version: number, name: string) => {
     id: 'migration-account',
     name: 'Migration Account',
     currency: 'USD',
-    archived: true,
+    archived: version >= 9 ? 1 : true,
     dueDate: '2027-01-15',
     currentBalance: 12.5,
     currentBalanceMinor: 1250,
