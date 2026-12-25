@@ -48,47 +48,61 @@ export async function runQuickAddModalTests() {
   // Test 2: Transaction creation & duplicate rapid click guard simulation
   await runTest('QA-02', 'Transaction creation with minor units and idempotency guard', async () => {
     await tenantService.switchToLocalMode();
-    await db.settings.put({
-      id: 'currency',
-      key: 'currency',
-      value: 'USD',
-      updatedAt: new Date().toISOString(),
-    });
+    const previousCurrency = await db.settings.get('currency');
+    try {
+      await db.settings.put({
+        id: 'currency',
+        key: 'currency',
+        value: 'USD',
+        updatedAt: new Date().toISOString(),
+      });
 
-    const testAccountId = 'acc_qa_' + Date.now();
-    await db.accounts.put({
-      id: testAccountId,
-      name: 'عميل اختبار السريعة',
-      category: 'customer',
-      currency: 'USD',
-      currentBalance: 0,
-      currentBalanceMinor: 0,
-      totalDebit: 0,
-      totalDebitMinor: 0,
-      totalCredit: 0,
-      totalCreditMinor: 0,
-      transactionCount: 0,
-      archived: 0 as 0 | 1,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    });
+      const testAccountId = 'acc_qa_' + Date.now();
+      await db.accounts.put({
+        id: testAccountId,
+        name: 'عميل اختبار السريعة',
+        category: 'customer',
+        currency: 'USD',
+        currentBalance: 0,
+        currentBalanceMinor: 0,
+        totalDebit: 0,
+        totalDebitMinor: 0,
+        totalCredit: 0,
+        totalCreditMinor: 0,
+        transactionCount: 0,
+        archived: 0 as 0 | 1,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
 
-    const trx = await transactionRepository.create({
-      accountId: testAccountId,
-      type: 'debit',
-      amount: 500,
-      currency: 'USD',
-      date: new Date().toISOString().split('T')[0],
-      note: 'دفعة سريعة مع صورة مستند تجريبية',
-      documentRef: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-    });
+      const trx = await transactionRepository.create({
+        accountId: testAccountId,
+        type: 'debit',
+        amount: 500,
+        currency: 'USD',
+        date: new Date().toISOString().split('T')[0],
+        note: 'دفعة سريعة مع صورة مستند تجريبية',
+        documentRef: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      });
 
-    if (!trx || trx.amountMinor !== 50000) {
-      throw new Error(`فشل حساب الوحدات الصغرى للمبلغ: ${trx?.amountMinor}`);
-    }
+      if (!trx || trx.amountMinor !== 50000) {
+        throw new Error(`فشل حساب الوحدات الصغرى للمبلغ: ${trx?.amountMinor}`);
+      }
 
-    if (!trx.documentRef) {
-      throw new Error('فشل حفظ مرجع الصورة المرفقة مع المعاملة');
+      if (!trx.documentRef) {
+        throw new Error('فشل حفظ مرجع الصورة المرفقة مع المعاملة');
+      }
+    } finally {
+      if (previousCurrency) {
+        await db.settings.put(previousCurrency);
+      } else {
+        await db.settings.put({
+          id: 'currency',
+          key: 'currency',
+          value: 'YER',
+          updatedAt: new Date().toISOString(),
+        });
+      }
     }
   });
 

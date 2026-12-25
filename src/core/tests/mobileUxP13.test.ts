@@ -20,35 +20,39 @@ export async function runPhaseP13Tests() {
   // Test 1: WhatsApp Reminder Text Generation with Minor Units
   await runTest('P1.3-01', 'WhatsApp reminder professional text and amount precision', async () => {
     const testAccountId = 'acc_wa_test_' + Date.now();
-    await db.accounts.put({
-      id: testAccountId,
-      name: 'شركة التجارة الحديثة',
-      category: 'customer',
-      currency: 'YER',
-      currentBalance: 150000,
-      currentBalanceMinor: 15000000, // 150,000.00 YER minor units
-      totalDebit: 150000,
-      totalDebitMinor: 15000000,
-      totalCredit: 0,
-      totalCreditMinor: 0,
-      transactionCount: 1,
-      archived: 0 as 0 | 1,
-      phone: '+967771234567',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    });
+    try {
+      await db.accounts.put({
+        id: testAccountId,
+        name: 'شركة التجارة الحديثة',
+        category: 'customer',
+        currency: 'YER',
+        currentBalance: 150000,
+        currentBalanceMinor: 15000000, // 150,000.00 YER minor units
+        totalDebit: 150000,
+        totalDebitMinor: 15000000,
+        totalCredit: 0,
+        totalCreditMinor: 0,
+        transactionCount: 1,
+        archived: 0 as 0 | 1,
+        phone: '+967771234567',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
 
-    const payload = await reminderService.generateDebtReminderPayload(testAccountId, {
-      channel: 'whatsapp',
-      dueDate: '2026-10-01',
-      customNote: 'سداد الدفعة الأولى',
-    });
+      const payload = await reminderService.generateDebtReminderPayload(testAccountId, {
+        channel: 'whatsapp',
+        dueDate: '2026-10-01',
+        customNote: 'سداد الدفعة الأولى',
+      });
 
-    if (!payload.body.includes('150,000') && !payload.body.includes('150000')) {
-      throw new Error(`لم يتضمن نص رسالة الواتساب المبلغ بدقة: ${payload.body}`);
-    }
-    if (!payload.body.includes('2026-10-01')) {
-      throw new Error('لم يتضمن نص رسالة الواتساب تاريخ الاستحقاق');
+      if (!payload.body.includes('150,000') && !payload.body.includes('150000')) {
+        throw new Error(`لم يتضمن نص رسالة الواتساب المبلغ بدقة: ${payload.body}`);
+      }
+      if (!payload.body.includes('2026-10-01')) {
+        throw new Error('لم يتضمن نص رسالة الواتساب تاريخ الاستحقاق');
+      }
+    } finally {
+      await db.accounts.delete(testAccountId);
     }
   });
 

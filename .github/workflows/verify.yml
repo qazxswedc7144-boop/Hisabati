@@ -22,5 +22,7 @@ jobs:
         run: npm run lint
       - name: Tests
         run: npm test
+      - name: Vitest Gate
+        run: npm run test:vitest
       - name: Build
         run: npm run build
