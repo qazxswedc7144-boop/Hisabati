@@ -43,6 +43,7 @@ import { CryptoChunkedBase64TestSuite } from './cryptoChunkedBase64.test';
 import { High01DeletedAtTestSuite } from './high01DeletedAt.test';
 import { High02RbacLedgerTestSuite } from './high02RbacLedger.test';
 import { runVercelApiHttpTests } from '../../../server/tests/vercelApiHttp.test';
+import { High06AuthTenantInitRaceTestSuite } from './high06AuthTenantInitRace.test';
 
 async function main() {
   console.log('====================================================');
@@ -860,6 +861,24 @@ async function main() {
     }
   } catch (err: any) {
     console.error('Vercel API HTTP suite crashed:', err);
+    totalFailed += 1;
+    totalCount += 1;
+  }
+
+  // --- HIGH-06: Firebase auth readiness before tenant initialization ---
+  console.log('\\n--- [HIGH-06] Auth/Tenant Initialization Race Regression Tests ---');
+  try {
+    const high06 = await High06AuthTenantInitRaceTestSuite.runAll();
+    console.log(`HIGH-06 Result: Passed ${high06.passed}/${high06.total}`);
+    totalPassed += high06.passed;
+    totalFailed += high06.failed;
+    totalCount += high06.total;
+    for (const result of high06.results) {
+      if (result.passed) console.log(`  ✓ [${result.id}] ${result.title}`);
+      else console.error(`  ❌ [${result.id}] ${result.title}: ${result.error}`);
+    }
+  } catch (err: any) {
+    console.error('HIGH-06 suite crashed:', err);
     totalFailed += 1;
     totalCount += 1;
   }

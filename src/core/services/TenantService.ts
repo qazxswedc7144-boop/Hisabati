@@ -31,12 +31,15 @@ export class TenantService {
     store.setLoading(true);
 
     try {
+      // Do not interpret the pre-callback DEFAULT_ACTOR fallback as a real
+      // signed-out session: Firebase may still be restoring a cloud session.
+      const authStatus = await authService.waitForAuthReady();
       const actor = authService.getActiveActor();
-      
-      if (actor.id === 'user_local_default') {
+
+      if (authStatus === 'unauthenticated' && actor.id === 'user_local_default') {
         // Local Mode
         await this.switchToLocalMode();
-      } else {
+      } else if (actor.id !== 'user_local_default') {
         // Cloud Mode - P1.2-B-H: Firebase Authenticated without membership
         const storeState = useTenantStore.getState();
         if (storeState.activeOrganization && storeState.currentMembership && !storeState.isLocalMode) {
@@ -54,6 +57,19 @@ export class TenantService {
         
         // CRITICAL: Do NOT open user_<uid> Tenant DB! Close any current database.
         await tenantDbManager.closeCurrentDatabase();
+      } else {
+        // Auth initialization timed out/offline. Fail closed: do not open a
+        // guessed local or user_<uid> database until identity is established.
+        await tenantDbManager.closeCurrentDatabase();
+        const storeState = useTenantStore.getState();
+        if (!(storeState.isLocalMode && storeState.activeOrganization?.id === 'local')) {
+          store.setContext({
+            activeOrganization: null,
+            currentMembership: null,
+            isLocalMode: false,
+            authMembershipStatus: 'offline_cached',
+          });
+        }
       }
     } catch (error: any) {
       store.setError(error.message);
