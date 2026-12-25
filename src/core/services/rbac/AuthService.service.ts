@@ -56,7 +56,7 @@ export class AuthService {
     const timeoutPromise = new Promise<AuthStatus>((resolve) => {
       timeoutHandle = setTimeout(() => {
         if (this.authStatus === 'loading') this.authStatus = 'offline';
-        resolve(this.authStatus === 'loading' ? 'offline' : this.authStatus);
+        resolve(this.authStatus);
       }, boundedTimeout);
     });
 
