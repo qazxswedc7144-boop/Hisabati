@@ -519,8 +519,35 @@ export class FinancialTransactionEngine {
         const existing = await transaction.table('transactions').where('operationId').equals(operationId).first();
         if (existing) {
           const allSiblings = await transaction.table('transactions').where('operationId').equals(operationId).toArray();
-          const existingDebitSum = allSiblings.filter(t => t.type === 'debit').reduce((s, t) => s + (t.amountMinor || 0), 0);
-          if (allSiblings.length !== validatedLegs.length || existingDebitSum !== totalDebitMinor) {
+          const existingFingerprint = allSiblings
+            .map((trx) => {
+              const existingCurrency = trx.currency || currency;
+              const existingDate = trx.date || date;
+              const existingAmountMinor = trx.amountMinor ??
+                validateAndResolveFinancialAmount(trx.amount, undefined, existingCurrency).amountMinor;
+              return JSON.stringify([
+                trx.accountId,
+                trx.type,
+                existingAmountMinor,
+                existingCurrency,
+                existingDate,
+              ]);
+            })
+            .sort();
+          const requestedFingerprint = validatedLegs
+            .map((leg) => JSON.stringify([
+              leg.accountId,
+              leg.type,
+              leg.resolvedAmountMinor,
+              currency,
+              date,
+            ]))
+            .sort();
+
+          if (
+            existingFingerprint.length !== requestedFingerprint.length ||
+            existingFingerprint.some((fingerprint, index) => fingerprint !== requestedFingerprint[index])
+          ) {
             throw new Error('الرقم المرجعي operationId مستخدم لقيد مزدوج مختلف');
           }
           createdTransactions.push(...allSiblings);
