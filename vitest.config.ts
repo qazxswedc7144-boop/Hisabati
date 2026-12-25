@@ -21,6 +21,10 @@ export default defineConfig({
       'src/core/tests/syncHardeningPart2.test.ts',
       'src/core/tests/invoiceCalculator.test.ts',
       'src/core/tests/doubleEntryIdempotencyGuard.test.ts',
+      'src/core/tests/doubleEntryAtomicity.test.ts',
+      'src/core/tests/dexieMigrations.test.ts',
+      'src/core/tests/syncCrashRecovery.test.ts',
+      'src/core/tests/pendingSideEffectsWorker.test.ts',
     ],
   },
 });
