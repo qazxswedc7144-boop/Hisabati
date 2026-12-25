@@ -20,6 +20,7 @@ export default defineConfig({
       'src/core/tests/syncHardeningP2.test.ts',
       'src/core/tests/syncHardeningPart2.test.ts',
       'src/core/tests/invoiceCalculator.test.ts',
+      'src/core/tests/doubleEntryIdempotencyGuard.test.ts',
     ],
   },
 });
