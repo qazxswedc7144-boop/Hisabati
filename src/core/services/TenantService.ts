@@ -39,7 +39,7 @@ export class TenantService {
       if (authStatus === 'unauthenticated' && actor.id === 'user_local_default') {
         // Local Mode
         await this.switchToLocalMode();
-      } else if (authStatus === 'authenticated' && actor.id !== 'user_local_default') {
+      } else if (actor.id !== 'user_local_default') {
         // Cloud Mode - P1.2-B-H: Firebase Authenticated without membership
         const storeState = useTenantStore.getState();
         if (storeState.activeOrganization && storeState.currentMembership && !storeState.isLocalMode) {
