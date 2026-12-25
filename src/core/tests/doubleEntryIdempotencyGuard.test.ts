@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../database/db';
 import { rbacGuard } from '../services/rbac/RBACGuard.service';
 import { transactionEngine } from '../services/transactionEngine.service';
+import { tenantService } from '../services/TenantService';
+import { useTenantStore } from '@/shared/stores/tenantStore';
 
 const CONFLICT_MESSAGE = 'الرقم المرجعي operationId مستخدم لقيد مزدوج مختلف';
 const ACCOUNT_IDS = ['idem-account-a', 'idem-account-b', 'idem-account-c', 'idem-account-d', 'idem-account-e'];
@@ -33,6 +35,10 @@ describe('createDoubleEntry operationId fingerprint guard', () => {
   };
 
   beforeEach(async () => {
+    await tenantService.initialize();
+    useTenantStore.getState().setContext({
+      activeOrganization: { id: 'local-test', name: 'Local Test Org' } as any,
+    });
     await Promise.all([
       db.transactions.clear(),
       db.accounts.clear(),
