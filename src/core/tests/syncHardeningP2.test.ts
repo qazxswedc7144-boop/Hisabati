@@ -200,36 +200,30 @@ describe('Sync Engine Hardening P2 - State Machine & Revisions', () => {
         updatedAt: new Date().toISOString()
       });
 
-      let fileExists = false;
-      vi.spyOn(googleDriveService, 'listFiles').mockImplementation(async () => {
-        if (!fileExists) return [];
-        return [{ name: 'hisabati_sync_state.json', id: 'f1', metadata: { revision: 2 } } as any];
-      });
-      vi.spyOn(googleDriveService, 'uploadJsonFile').mockImplementation(async () => {
-        fileExists = true;
-        return { id: 'f1' } as any;
-      });
-      vi.spyOn(googleDriveService, 'updateJsonFile').mockImplementation(async () => {
-        fileExists = true;
-        return { id: 'f1' } as any;
-      });
-
-      // Remote data tries to recreate 'acc_deleted'
+      // Start with a real remote revision so the pull phase exercises the tombstone.
+      // After the upload, the readback returns the exact encrypted container that was stored.
+      let uploadedContainer: any = null;
+      let currentRevision = 1;
+      vi.spyOn(googleDriveService, 'listFiles').mockImplementation(async () => [
+        { name: 'hisabati_sync_state.json', id: 'f1', metadata: { revision: currentRevision } } as any
+      ]);
       vi.spyOn(googleDriveService, 'downloadJsonFile').mockImplementation(async () => {
+        if (uploadedContainer) return uploadedContainer;
         return {
           revision: 1,
           accounts: [{ id: 'acc_deleted', name: 'Resurrected Account', currency: 'USD', updatedAt: new Date().toISOString() }],
           transactions: []
         };
       });
-
-      vi.spyOn(googleDriveService, 'updateJsonFile').mockResolvedValue({ id: 'f1' } as any);
-
-      // Mock downloadJsonFile to include the account that was merged
-      vi.spyOn(googleDriveService, 'downloadJsonFile').mockResolvedValueOnce({
-        revision: 2,
-        accounts: [],
-        transactions: []
+      vi.spyOn(googleDriveService, 'updateJsonFile').mockImplementation(async (_id, _name, container, metadata) => {
+        uploadedContainer = container;
+        currentRevision = metadata?.revision ?? 1;
+        return { id: 'f1' } as any;
+      });
+      vi.spyOn(googleDriveService, 'uploadJsonFile').mockImplementation(async (_name, container, metadata) => {
+        uploadedContainer = container;
+        currentRevision = metadata?.revision ?? 1;
+        return { id: 'f1' } as any;
       });
 
       await syncEngine.performFullSync();
