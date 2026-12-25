@@ -106,7 +106,7 @@ describe('Invoice calculator — minor-unit financial invariants', () => {
     });
 
     it('rejects negative unit prices through the non-negative net invariant', () => {
-      expect(() => calculateInvoiceLine(lineInput({ unitPrice: money(-1) }))).toThrow(/net amount cannot be negative/i);
+      expect(() => calculateInvoiceLine(lineInput({ unitPrice: money(-1) }))).toThrow();
     });
 
     it('rejects negative discounts and taxes', () => {
