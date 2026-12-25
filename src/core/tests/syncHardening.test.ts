@@ -255,15 +255,18 @@ describe('Phase 4 - Sync Hardening & Safety Tests', () => {
       expect(malformedLogs.length).toBeGreaterThan(0);
     });
 
-    it('USD transaction uses USD logic and EUR uses EUR logic', async () => {
+    it('USD and OMR transactions use their own currency precision', async () => {
        const { googleDriveService } = await import('../services/googleDrive.service');
        vi.spyOn(googleDriveService, 'isConnected').mockReturnValue(true);
        setRemoteState({
          version: 1,
-         accounts: [{ id: 'acc_1', name: 'Test', currency: 'USD', createdAt: new Date().toISOString() }],
+         accounts: [
+           { id: 'acc_1', name: 'USD Test', currency: 'USD', createdAt: new Date().toISOString() },
+           { id: 'acc_omr', name: 'OMR Test', currency: 'OMR', createdAt: new Date().toISOString() },
+         ],
          transactions: [
            { id: 'trx_usd', accountId: 'acc_1', type: 'debit', amount: 100, currency: 'USD', date: '2023-01-01', createdAt: new Date().toISOString() },
-           { id: 'trx_omr', accountId: 'acc_1', type: 'debit', amount: 100, currency: 'OMR', date: '2023-01-01', createdAt: new Date().toISOString() } // 3 decimal places
+           { id: 'trx_omr', accountId: 'acc_omr', type: 'debit', amount: 100, currency: 'OMR', date: '2023-01-01', createdAt: new Date().toISOString() } // 3 decimal places
          ],
        });
 
@@ -308,7 +311,7 @@ describe('Phase 4 - Sync Hardening & Safety Tests', () => {
       setRemoteState({
         version: 1,
         accounts: [
-          { id: 'acc_valid', name: 'Valid' },
+          { id: 'acc_valid', name: 'Valid', currency: 'USD' },
           { id: 'acc_invalid_no_name' },
           null,
           "invalid_string"
