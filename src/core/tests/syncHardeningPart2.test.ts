@@ -42,12 +42,32 @@ describe('Sync Engine Hardening Part 2: Conflict & Financial Boundary', () => {
 
   const setupCloudMock = (remoteData: any) => {
     vi.spyOn(googleDriveService, 'isConnected').mockReturnValue(true);
-    vi.spyOn(googleDriveService, 'listFiles').mockResolvedValue([
-      { id: 'f1', name: 'hisabati_sync_state.json', mimeType: 'application/json', createdTime: new Date().toISOString(), modifiedTime: new Date().toISOString() }
+    let uploadedContainer: any = null;
+    let currentMetadata: any = { revision: remoteData?.revision ?? 0 };
+
+    vi.spyOn(googleDriveService, 'listFiles').mockImplementation(async () => [
+      {
+        id: 'f1',
+        name: 'hisabati_sync_state.json',
+        mimeType: 'application/json',
+        createdTime: new Date().toISOString(),
+        modifiedTime: new Date().toISOString(),
+        metadata: currentMetadata,
+      } as any
     ]);
-    vi.spyOn(googleDriveService, 'downloadJsonFile').mockResolvedValue(remoteData);
-    vi.spyOn(googleDriveService, 'updateJsonFile').mockResolvedValue({ id: 'f1', name: 'hisabati_sync_state.json' });
-    vi.spyOn(googleDriveService, 'uploadJsonFile').mockResolvedValue({ id: 'f1', name: 'hisabati_sync_state.json' });
+    vi.spyOn(googleDriveService, 'downloadJsonFile').mockImplementation(async () =>
+      uploadedContainer ?? remoteData
+    );
+    vi.spyOn(googleDriveService, 'updateJsonFile').mockImplementation(async (_id, _name, container, metadata) => {
+      uploadedContainer = container;
+      currentMetadata = metadata ?? currentMetadata;
+      return { id: 'f1', name: 'hisabati_sync_state.json' };
+    });
+    vi.spyOn(googleDriveService, 'uploadJsonFile').mockImplementation(async (_name, container, metadata) => {
+      uploadedContainer = container;
+      currentMetadata = metadata ?? currentMetadata;
+      return { id: 'f1', name: 'hisabati_sync_state.json' };
+    });
   };
 
   it('SHOULD maintain balance integrity and enforce boundary after multiple remote updates', async () => {
