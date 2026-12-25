@@ -38,7 +38,7 @@ describe('Invoice calculator — minor-unit financial invariants', () => {
       ['zero-decimal currency', 'YER', 1250],
       ['two-decimal currency', 'USD', 1250],
       ['three-decimal currency', 'KWD', 1250],
-    ])('preserves minor-unit integers for %s', (_label, currency, amountMinor) => {
+    ] as const)('preserves minor-unit integers for %s', (_label, currency, amountMinor) => {
       expect(calculateLineGrossAmount(lineInput({ quantity: 1, unitPrice: money(amountMinor, currency) }))).toEqual(money(amountMinor, currency));
     });
 
