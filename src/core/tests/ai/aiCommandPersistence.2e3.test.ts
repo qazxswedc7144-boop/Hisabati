@@ -240,6 +240,31 @@ export class AICommandPersistence2E3TestSuite {
             value: JSON.stringify(legacyPayload),
             updatedAt: new Date().toISOString(),
           });
+
+          // Include a real v12 legacy-money row so opening the v14 database
+          // exercises the actual Dexie v13 -> v14 upgrade hook, not only the helper.
+          const legacyAccountId = `${prefix}_legacy_money_account`;
+          const legacyTransactionId = `${prefix}_legacy_money_transaction`;
+          const legacyMoneyCreatedAt = new Date().toISOString();
+          await legacyDb.table('accounts').put({
+            id: legacyAccountId,
+            name: 'REV-002 legacy money migration account',
+            currency: 'YER',
+            createdAt: legacyMoneyCreatedAt,
+            updatedAt: legacyMoneyCreatedAt,
+          });
+          await legacyDb.table('transactions').put({
+            id: legacyTransactionId,
+            accountId: legacyAccountId,
+            type: 'debit',
+            amount: 10.5,
+            amountMinor: 1050,
+            currency: 'YER',
+            date: '2026-01-01',
+            status: 'posted',
+            createdAt: legacyMoneyCreatedAt,
+            updatedAt: legacyMoneyCreatedAt,
+          });
           await legacyDb.close();
           legacyDb = null;
 
@@ -249,10 +274,22 @@ export class AICommandPersistence2E3TestSuite {
           const migrated = await upgradedDb.aiCommands.get(legacyCommand.id);
           const oldSetting = await upgradedDb.settings.get('pending_ai_commands');
           const preservedCurrency = await upgradedDb.settings.get('currency');
+          const migratedLegacyMoney = await upgradedDb.transactions.get(`${prefix}_legacy_money_transaction`);
+          const legacyMoneyBackup = await upgradedDb.safetyBackups.get('legacy-zero-decimal-2dp-v14');
           if (!preservedCurrency || preservedCurrency.value !== 'SAR') {
             throw new Error('Migration did not preserve unrelated v12 settings data');
           }
-          if (upgradedDb.verno !== 13) throw new Error(`Expected schema v13, got v${upgradedDb.verno}`);
+          if (upgradedDb.verno !== 14) throw new Error(`Expected schema v14, got v${upgradedDb.verno}`);
+          if (!migratedLegacyMoney || migratedLegacyMoney.moneyRepresentation !== 'legacy-2dp') {
+            throw new Error('Actual v12-to-v14 upgrade did not mark the legacy money row');
+          }
+          if (migratedLegacyMoney.amount !== 10.5 || migratedLegacyMoney.amountMinor !== 1050) {
+            throw new Error('Actual Dexie upgrade changed the legacy monetary values');
+          }
+          if (!legacyMoneyBackup || !Array.isArray(legacyMoneyBackup.payload?.transactions) ||
+              !legacyMoneyBackup.payload.transactions.some((row: any) => row.id === migratedLegacyMoney.id)) {
+            throw new Error('Actual Dexie upgrade did not retain the original transaction in safetyBackups');
+          }
           if (!migrated) throw new Error('Legacy command was not migrated into aiCommands');
           if (migrated.status !== 'PENDING') throw new Error(`Expected migrated PENDING, got ${migrated.status}`);
           if (migrated.operationId !== legacyCommand.operationId) throw new Error('Migration lost operationId');

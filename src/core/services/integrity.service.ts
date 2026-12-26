@@ -71,7 +71,7 @@ export class FinancialIntegrityService {
         const acc = accountMap.get(trx.accountId);
         // [PHASE P0 - Hardening] Use strict resolution hierarchy. No silent 'YER' fallback.
         const trxCurrency = (acc?.currency || 'YER') as CurrencyCode; 
-        const dualCheck = validateDualMoneyRepresentation(trx.amount, trx.amountMinor, trxCurrency);
+        const dualCheck = validateDualMoneyRepresentation(trx.amount, trx.amountMinor, trxCurrency, trx.moneyRepresentation);
         if (!dualCheck.isValid) {
           inconsistencies.push({
             type: 'invalid_amount',
