@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { createExcelWorkbookBlob } from './excelWorkbook';
 import type { Account, CurrencyCode } from '@/shared/types';
 import { formatCurrency, formatDate } from '@/core/utils/formatters';
 
@@ -58,7 +58,6 @@ export class AccountExportService {
         if (bal < 0) totalPayables += Math.abs(bal);
       }
 
-      const wb = XLSX.utils.book_new();
 
       const data: (string | number)[][] = [
         [`${options.appName || 'حساباتي'} — تقرير قائمة الحسابات المالية`],
@@ -106,30 +105,11 @@ export class AccountExportService {
         ]);
       });
 
-      const ws = XLSX.utils.aoa_to_sheet(data);
-
-      // Configure RTL and column widths
-      (ws as any)['!views'] = [{ rightToLeft: true }];
-      ws['!cols'] = [
-        { wch: 6 },  // م
-        { wch: 26 }, // اسم الحساب
-        { wch: 16 }, // رقم الهاتف
-        { wch: 12 }, // التصنيف
-        { wch: 12 }, // حالة الرصيد
-        { wch: 16 }, // الرصيد الحالي
-        { wch: 16 }, // إجمالي لك
-        { wch: 16 }, // إجمالي عليك
-        { wch: 12 }, // عدد العمليات
-        { wch: 16 }, // تاريخ آخر حركة
-        { wch: 30 }, // ملاحظات
-      ];
-
-      XLSX.utils.book_append_sheet(wb, ws, 'قائمة الحسابات');
-
-      const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-      const blob = new Blob([excelBuffer], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      });
+      const blob = await createExcelWorkbookBlob(
+        'قائمة الحسابات',
+        data,
+        [6, 26, 16, 12, 12, 16, 16, 16, 12, 16, 30]
+      );
 
       // Attempt Web Share API if supported on mobile
       if (typeof navigator !== 'undefined' && navigator.canShare) {
