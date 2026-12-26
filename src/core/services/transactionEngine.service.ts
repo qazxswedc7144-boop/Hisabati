@@ -271,7 +271,7 @@ export class FinancialTransactionEngine {
 
       // Atomic write transaction across all financial tables
       const activeDb = getDb();
-      await activeDb.transaction('rw', activeDb.transactions, activeDb.accounts, activeDb.settings, activeDb.financialAuditLogs, async (transaction) => {
+      await activeDb.transaction('rw', activeDb.transactions, activeDb.accounts, activeDb.settings, activeDb.financialAuditLogs, activeDb.pendingSideEffects, async (transaction) => {
         // Fetch FRESH settings inside the transaction to prevent race conditions
         const settingsTable = transaction.table('settings');
         const settingsEntries = await settingsTable.toArray();
@@ -343,6 +343,19 @@ export class FinancialTransactionEngine {
         }
 
         await transaction.table('transactions').add(newTransaction);
+
+        // Transactional outbox: commit the financial record and its sync intent atomically.
+        if (!options?.isRemote) {
+          await transaction.table('pendingSideEffects').put({
+            id: `pse_sync_${id}`,
+            sourceType: 'transaction',
+            sourceId: id,
+            effectType: 'SYNC_ENQUEUE',
+            payload: { action: 'CREATE', trx: newTransaction, operationId: finalOpId },
+            createdAt: now,
+            retries: 0,
+          });
+        }
 
         // OPTIMIZED: Incremental update instead of O(N) rebuild
         if (newTransaction.status === 'posted') {
@@ -438,22 +451,11 @@ export class FinancialTransactionEngine {
     if (!options?.isRemote) {
       try {
         await this.enqueueSyncMutation('transaction', trx.id, action, trx, trx.operationId);
-      } catch (sideEffectErr: any) {
-        console.warn('[PostProcess] Sync mutation enqueue failed', sideEffectErr);
-        try {
-          await db.pendingSideEffects.add({
-            id: 'pse_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-            sourceType: 'transaction',
-            sourceId: trx.id,
-            effectType: 'SYNC_ENQUEUE',
-            payload: { action, trx },
-            createdAt: new Date().toISOString(),
-            retries: 0,
-            lastError: sideEffectErr?.message,
-          });
-        } catch (dbErr) {
-          console.warn('[PostProcess] Failed to store pending side effect', dbErr);
-        }
+      } catch (syncError) {
+        // The financial transaction has already committed. Never report it as a
+        // failed financial operation because a post-commit sync side effect failed.
+        // CREATE/UPDATE have a transactional outbox row; the worker will retry it.
+        console.error('[PostProcess] Financial record committed; sync intent requires recovery:', syncError);
       }
     }
   }
@@ -663,7 +665,7 @@ export class FinancialTransactionEngine {
 
     const freshSettings = await settingsRepository.getSettings();
     const activeDb = getDb();
-    const { updatedTrx, targetAccount } = await activeDb.transaction('rw', activeDb.transactions, activeDb.accounts, activeDb.financialAuditLogs, async (transaction) => {
+    const { updatedTrx, targetAccount } = await activeDb.transaction('rw', activeDb.transactions, activeDb.accounts, activeDb.financialAuditLogs, activeDb.pendingSideEffects, async (transaction) => {
       // Authoritative read and immutable-ledger validation are atomic with write.
       const freshTrx = await transaction.table('transactions').get(id) as Transaction | undefined;
       if (!freshTrx) throw new Error(`العملية رقم ${id} غير موجودة`);
@@ -717,6 +719,19 @@ export class FinancialTransactionEngine {
       };
 
       await transaction.table('transactions').put(finalUpdatedTrx);
+
+      // Keep the sync intent in the same commit as the financial update.
+      if (!options?.isRemote) {
+        await transaction.table('pendingSideEffects').put({
+          id: `pse_sync_${id}`,
+          sourceType: 'transaction',
+          sourceId: id,
+          effectType: 'SYNC_ENQUEUE',
+          payload: { action: 'UPDATE', trx: finalUpdatedTrx, operationId: finalUpdatedTrx.operationId || id },
+          createdAt: finalUpdatedTrx.updatedAt,
+          retries: 0,
+        });
+      }
 
       const statusChanged = currentStatus !== (finalUpdatedTrx.status || 'posted');
       const amountChanged = freshTrx.amountMinor !== finalUpdatedTrx.amountMinor;
@@ -1070,8 +1085,53 @@ export class FinancialTransactionEngine {
     try {
       const { syncEngine } = await import('./syncEngine.service');
       await syncEngine.enqueueMutation(entityType, entityId, operation, payload, operationId);
-    } catch {
-      // Non-blocking safeguard
+
+      // Remove the transactional outbox row only after the sync queue confirms
+      // that the intent is durably enqueued.
+      await db.pendingSideEffects
+        .where('sourceId')
+        .equals(entityId)
+        .filter(item =>
+          item.effectType === 'SYNC_ENQUEUE' &&
+          item.sourceType === entityType &&
+          item.payload?.operationId === operationId
+        )
+        .delete();
+    } catch (enqueueError: any) {
+      // A committed local mutation must never lose its sync intent silently.
+      // Reuse the atomic outbox row when present; otherwise persist a fallback.
+      try {
+        const existing = await db.pendingSideEffects
+          .where('sourceId')
+          .equals(entityId)
+          .filter(item =>
+            item.effectType === 'SYNC_ENQUEUE' &&
+            item.sourceType === entityType &&
+            item.payload?.operationId === operationId
+          )
+          .first();
+
+        if (!existing) {
+          await db.pendingSideEffects.add({
+            id: 'pse_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10),
+            sourceType: entityType,
+            sourceId: entityId,
+            effectType: 'SYNC_ENQUEUE',
+            payload: { action: operation, trx: payload, operationId },
+            createdAt: new Date().toISOString(),
+            retries: 0,
+            lastError: enqueueError?.message || String(enqueueError),
+          });
+        }
+
+        const { processPendingSideEffects } = await import('./pendingSideEffects.worker');
+        void processPendingSideEffects();
+      } catch (fallbackError: any) {
+        throw new AggregateError(
+          [enqueueError, fallbackError],
+          'Sync queue enqueue failed and the durable pending side effect could not be stored.'
+        );
+      }
     }
   }
 }
